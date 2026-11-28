@@ -161,3 +161,25 @@
     grid-template-columns: 1fr;
   }
 }
+
+.mic-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.voice-status:empty {
+  display: none;
+}
+
+.voice-status p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.voice-status .hint {
+  opacity: 0.75;
+}
+
+.voice-status .heard {
+  font-weight: 600;
+}

@@ -1,13 +1,12 @@
-import { useState, type ChangeEvent, type SubmitEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
 import './App.css'
-
-type FieldName =
-  | 'firstName'
-  | 'lastName'
-  | 'email'
-  | 'phone'
-  | 'dateOfBirth'
-  | 'address'
+import { useSpeechRecognition } from './useSpeechRecognition'
+import {
+  looksLikeRequest,
+  matchFieldLabel,
+  normalizeForField,
+  type FieldName,
+} from './voiceParser'
 
 type PersonDetails = Record<FieldName, string>
 
@@ -19,8 +18,7 @@ type FieldConfig = {
   autoComplete?: string
 }
 
-// Single source of truth for the form fields — handy later when mapping
-// spoken input ("my email is ...") onto a specific field.
+// Single source of truth for the form fields.
 const FIELDS: FieldConfig[] = [
   { name: 'firstName', label: 'First name', type: 'text', required: true, autoComplete: 'given-name' },
   { name: 'lastName', label: 'Last name', type: 'text', required: true, autoComplete: 'family-name' },
@@ -59,13 +57,83 @@ function App() {
   const [values, setValues] = useState<PersonDetails>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({})
   const [submitted, setSubmitted] = useState<PersonDetails | null>(null)
-  // Toggled by the mic button; speech recognition will hook in here.
-  const [listening, setListening] = useState(false)
+  // The field the cursor is in, if any. Dictation goes there first.
+  const [activeField, setActiveField] = useState<FieldName | null>(null)
+  const [lastHeard, setLastHeard] = useState<string | null>(null)
+  // Mirror of `values` that updates synchronously, so several phrases
+  // recognised in one go each see the fields the previous one filled.
+  const valuesRef = useRef<PersonDetails>(EMPTY)
 
-  // Exposed as a plain setter so a voice handler can call it too.
+  // Used by both typing and voice input.
   const setField = (name: FieldName, value: string) => {
-    setValues((prev) => ({ ...prev, [name]: value }))
+    valuesRef.current = { ...valuesRef.current, [name]: value }
+    setValues(valuesRef.current)
     setErrors((prev) => ({ ...prev, [name]: undefined }))
+  }
+
+  const labelOf = (name: FieldName) =>
+    FIELDS.find((f) => f.name === name)!.label
+
+  /**
+   * Route one finished phrase to a field:
+   * 1. "my email is ...", "change my first name to Alex" → the named field
+   * 2. otherwise the field the cursor is in
+   * 3. otherwise the first empty field
+   */
+  const handleTranscript = (text: string) => {
+    const labelled = matchFieldLabel(text)
+    const current = valuesRef.current
+
+    if (!labelled && looksLikeRequest(text)) {
+      setLastHeard(
+        `Heard "${text}", but not which field. Try "change my first name to Alex".`,
+      )
+      return
+    }
+    if (labelled && !labelled.rest.trim()) {
+      setLastHeard(`What should ${labelOf(labelled.field)} be?`)
+      return
+    }
+
+    const target =
+      labelled?.field ??
+      activeField ??
+      FIELDS.find((f) => !current[f.name].trim())?.name
+
+    if (!target) {
+      setLastHeard(`Heard "${text}", but every field is already filled.`)
+      return
+    }
+
+    const spoken = labelled ? labelled.rest : text
+    const value = normalizeForField(target, spoken)
+    if (value === null) {
+      setErrors((prev) => ({
+        ...prev,
+        [target]: `Couldn't understand "${spoken}" as a date. Try "12 March 1990".`,
+      }))
+      return
+    }
+
+    // Dictating into the address you're editing adds to it.
+    const next =
+      target === 'address' && !labelled && current.address
+        ? `${current.address} ${value}`
+        : value
+    setField(target, next)
+    setLastHeard(`${labelOf(target)}: ${next}`)
+  }
+
+  const speech = useSpeechRecognition(handleTranscript)
+  const listening = speech.listening
+
+  const toggleListening = () => {
+    if (listening) {
+      speech.stop()
+    } else {
+      setLastHeard(null)
+      void speech.start()
+    }
   }
 
   const handleChange = (
@@ -83,7 +151,9 @@ function App() {
   }
 
   const handleReset = () => {
+    valuesRef.current = EMPTY
     setValues(EMPTY)
+    setLastHeard(null)
     setErrors({})
     setSubmitted(null)
   }
@@ -96,10 +166,19 @@ function App() {
           <button
             type="button"
             className={`mic-button ${listening ? 'listening' : ''}`}
-            onClick={() => setListening((on) => !on)}
+            onClick={toggleListening}
+            // Keep focus in the field you were typing in, so dictation goes there.
+            onMouseDown={(e) => e.preventDefault()}
+            disabled={!speech.supported}
             aria-pressed={listening}
             aria-label={listening ? 'Stop voice input' : 'Start voice input'}
-            title={listening ? 'Stop voice input' : 'Start voice input'}
+            title={
+              speech.supported
+                ? listening
+                  ? 'Stop voice input'
+                  : 'Start voice input'
+                : (speech.unsupportedReason ?? undefined)
+            }
           >
             <svg
               viewBox="0 0 24 24"
@@ -120,6 +199,26 @@ function App() {
           </button>
         </div>
 
+        <div className="voice-status" aria-live="polite">
+          {speech.unsupportedReason && (
+            <p className="hint">{speech.unsupportedReason}</p>
+          )}
+          {speech.error && <p className="error">{speech.error}</p>}
+          {speech.interim ? (
+            <p className="hint">{speech.interim}</p>
+          ) : speech.loading ? (
+            <p className="hint">Loading speech model…</p>
+          ) : (
+            listening && (
+              <p className="hint">
+                Listening{speech.engineLabel && ` (${speech.engineLabel})`}…
+                say e.g. "first name Alex", "email alex at example dot com".
+              </p>
+            )
+          )}
+          {lastHeard && <p className="heard">{lastHeard}</p>}
+        </div>
+
         <div className="grid">
           {FIELDS.map((field) => {
             const id = `field-${field.name}`
@@ -129,6 +228,8 @@ function App() {
               name: field.name,
               value: values[field.name],
               onChange: handleChange,
+              onFocus: () => setActiveField(field.name),
+              onBlur: () => setActiveField(null),
               autoComplete: field.autoComplete,
               'aria-invalid': !!error,
               'aria-describedby': error ? `${id}-error` : undefined,
