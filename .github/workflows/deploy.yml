@@ -1,0 +1,84 @@
+# Builds the Vite app in VTT_form and publishes it to GitHub Pages.
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  # Run it by hand from the Actions tab.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; don't cancel one that's already running.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: VTT_form
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: VTT_form/package-lock.json
+
+      - name: Set up Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - run: npm ci
+
+      # Optional: override the app's Whisper defaults for the deployed site
+      # under Settings → Secrets and variables → Actions → Variables.
+      # Only variables that are set are written, so the rest keep the
+      # defaults from src/transcribers/whisperSettings.ts.
+      - name: Write Whisper settings from repository variables
+        env:
+          VITE_WHISPER_URL: ${{ vars.VITE_WHISPER_URL }}
+          VITE_WHISPER_LANGUAGE: ${{ vars.VITE_WHISPER_LANGUAGE }}
+          VITE_WHISPER_PROMPT: ${{ vars.VITE_WHISPER_PROMPT }}
+          VITE_WHISPER_BEAM_SIZE: ${{ vars.VITE_WHISPER_BEAM_SIZE }}
+          VITE_WHISPER_TEMPERATURE: ${{ vars.VITE_WHISPER_TEMPERATURE }}
+          VITE_WHISPER_TEMPERATURE_INC: ${{ vars.VITE_WHISPER_TEMPERATURE_INC }}
+          VITE_WHISPER_NO_SPEECH_THOLD: ${{ vars.VITE_WHISPER_NO_SPEECH_THOLD }}
+        run: |
+          : > .env.production.local
+          for name in VITE_WHISPER_URL VITE_WHISPER_LANGUAGE VITE_WHISPER_PROMPT \
+              VITE_WHISPER_BEAM_SIZE VITE_WHISPER_TEMPERATURE \
+              VITE_WHISPER_TEMPERATURE_INC VITE_WHISPER_NO_SPEECH_THOLD; do
+            value="${!name}"
+            if [ -n "$value" ]; then
+              printf '%s=%s\n' "$name" "$value" >> .env.production.local
+              echo "Using $name from repository variables"
+            fi
+          done
+
+      # The site is served from /<repo-name>/, so asset paths need that prefix.
+      - name: Build
+        run: npm run build -- --base="${{ steps.pages.outputs.base_path }}/"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: VTT_form/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
