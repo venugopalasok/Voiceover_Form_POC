@@ -1,13 +1,18 @@
-import { useState, type ChangeEvent, type SubmitEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
 import './App.css'
-
-type FieldName =
-  | 'firstName'
-  | 'lastName'
-  | 'email'
-  | 'phone'
-  | 'dateOfBirth'
-  | 'address'
+import { useSpeechRecognition } from './useSpeechRecognition'
+import {
+  extractFields,
+  looksLikeRequest,
+  normalizeForField,
+  type FieldName,
+} from './voiceParser'
+import {
+  loadSettings,
+  saveSettings,
+  type WhisperSettings,
+} from './transcribers/whisperSettings'
+import { WhisperSettingsPanel } from './WhisperSettingsPanel'
 
 type PersonDetails = Record<FieldName, string>
 
@@ -19,8 +24,7 @@ type FieldConfig = {
   autoComplete?: string
 }
 
-// Single source of truth for the form fields — handy later when mapping
-// spoken input ("my email is ...") onto a specific field.
+// Single source of truth for the form fields.
 const FIELDS: FieldConfig[] = [
   { name: 'firstName', label: 'First name', type: 'text', required: true, autoComplete: 'given-name' },
   { name: 'lastName', label: 'Last name', type: 'text', required: true, autoComplete: 'family-name' },
@@ -59,13 +63,115 @@ function App() {
   const [values, setValues] = useState<PersonDetails>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({})
   const [submitted, setSubmitted] = useState<PersonDetails | null>(null)
-  // Toggled by the mic button; speech recognition will hook in here.
-  const [listening, setListening] = useState(false)
+  // The field the cursor is in, if any. Dictation goes there first.
+  const [activeField, setActiveField] = useState<FieldName | null>(null)
+  const [lastHeard, setLastHeard] = useState<string | null>(null)
+  // Mirror of `values` that updates synchronously, so several phrases
+  // recognised in one go each see the fields the previous one filled.
+  const valuesRef = useRef<PersonDetails>(EMPTY)
+  const [whisperSettings, setWhisperSettings] = useState<WhisperSettings>(loadSettings)
 
-  // Exposed as a plain setter so a voice handler can call it too.
+  const updateWhisperSettings = (next: WhisperSettings) => {
+    setWhisperSettings(next)
+    saveSettings(next)
+  }
+
+  // Used by both typing and voice input.
   const setField = (name: FieldName, value: string) => {
-    setValues((prev) => ({ ...prev, [name]: value }))
+    valuesRef.current = { ...valuesRef.current, [name]: value }
+    setValues(valuesRef.current)
     setErrors((prev) => ({ ...prev, [name]: undefined }))
+  }
+
+  const labelOf = (name: FieldName) =>
+    FIELDS.find((f) => f.name === name)!.label
+
+  /** Clean up a spoken value and put it in the field. Returns a summary, or null on failure. */
+  const applyValue = (field: FieldName, spoken: string, append = false) => {
+    const value = normalizeForField(field, spoken)
+    if (value === null) {
+      setErrors((prev) => ({
+        ...prev,
+        [field]: `Couldn't understand "${spoken}" as a date. Try "12 March 1990".`,
+      }))
+      return null
+    }
+    const current = valuesRef.current[field]
+    const next = append && current ? `${current} ${value}` : value
+    setField(field, next)
+    return `${labelOf(field)}: ${next}`
+  }
+
+  /**
+   * Route one finished phrase to fields:
+   * 1. Every field named anywhere in it ("Hi, my name is Venu Gopal and
+   *    my email is ...") gets its value.
+   * 2. Otherwise a short phrase goes to the field the cursor is in, or
+   *    the first empty field.
+   */
+  const handleTranscript = (text: string) => {
+    const mentions = extractFields(text)
+
+    if (mentions.length > 0) {
+      const missing = mentions.filter((m) => !m.spoken.trim())
+      if (missing.length === mentions.length) {
+        setLastHeard(`What should ${labelOf(missing[0].field)} be?`)
+        return
+      }
+      const filled = mentions
+        .filter((m) => m.spoken.trim())
+        .map((m) => applyValue(m.field, m.spoken))
+        .filter(Boolean)
+      if (filled.length) setLastHeard(filled.join(' · '))
+      return
+    }
+
+    if (looksLikeRequest(text)) {
+      setLastHeard(
+        `Heard "${text}", but not which field. Try "change my first name to Alex".`,
+      )
+      return
+    }
+
+    const current = valuesRef.current
+    const target =
+      activeField ?? FIELDS.find((f) => !current[f.name].trim())?.name
+    if (!target) {
+      setLastHeard(`Heard "${text}", but every field is already filled.`)
+      return
+    }
+
+    // A whole sentence with no field named is small talk, not a value,
+    // e.g. "Hi, how are you?" shouldn't become someone's first name.
+    const words = text.trim().split(/\s+/).length
+    const maxWords =
+      target === 'firstName' || target === 'lastName'
+        ? 3
+        : target === 'address'
+          ? Infinity
+          : 12
+    if (words > maxWords) {
+      setLastHeard(
+        `Heard "${text}", but not which field it's for. Try "my name is…" or click into a field first.`,
+      )
+      return
+    }
+
+    // Dictating into the address you're editing adds to it.
+    const summary = applyValue(target, text, target === 'address' && activeField === 'address')
+    if (summary) setLastHeard(summary)
+  }
+
+  const speech = useSpeechRecognition(handleTranscript, whisperSettings)
+  const listening = speech.listening
+
+  const toggleListening = () => {
+    if (listening) {
+      speech.stop()
+    } else {
+      setLastHeard(null)
+      void speech.start()
+    }
   }
 
   const handleChange = (
@@ -83,7 +189,9 @@ function App() {
   }
 
   const handleReset = () => {
+    valuesRef.current = EMPTY
     setValues(EMPTY)
+    setLastHeard(null)
     setErrors({})
     setSubmitted(null)
   }
@@ -96,10 +204,19 @@ function App() {
           <button
             type="button"
             className={`mic-button ${listening ? 'listening' : ''}`}
-            onClick={() => setListening((on) => !on)}
+            onClick={toggleListening}
+            // Keep focus in the field you were typing in, so dictation goes there.
+            onMouseDown={(e) => e.preventDefault()}
+            disabled={!speech.supported}
             aria-pressed={listening}
             aria-label={listening ? 'Stop voice input' : 'Start voice input'}
-            title={listening ? 'Stop voice input' : 'Start voice input'}
+            title={
+              speech.supported
+                ? listening
+                  ? 'Stop voice input'
+                  : 'Start voice input'
+                : (speech.unsupportedReason ?? undefined)
+            }
           >
             <svg
               viewBox="0 0 24 24"
@@ -120,6 +237,26 @@ function App() {
           </button>
         </div>
 
+        <div className="voice-status" aria-live="polite">
+          {speech.unsupportedReason && (
+            <p className="hint">{speech.unsupportedReason}</p>
+          )}
+          {speech.error && <p className="error">{speech.error}</p>}
+          {speech.interim ? (
+            <p className="hint">{speech.interim}</p>
+          ) : speech.loading ? (
+            <p className="hint">Loading speech model…</p>
+          ) : (
+            listening && (
+              <p className="hint">
+                Listening{speech.engineLabel && ` (${speech.engineLabel})`}…
+                say e.g. "first name Alex", "email alex at example dot com".
+              </p>
+            )
+          )}
+          {lastHeard && <p className="heard">{lastHeard}</p>}
+        </div>
+
         <div className="grid">
           {FIELDS.map((field) => {
             const id = `field-${field.name}`
@@ -129,6 +266,8 @@ function App() {
               name: field.name,
               value: values[field.name],
               onChange: handleChange,
+              onFocus: () => setActiveField(field.name),
+              onBlur: () => setActiveField(null),
               autoComplete: field.autoComplete,
               'aria-invalid': !!error,
               'aria-describedby': error ? `${id}-error` : undefined,
@@ -169,6 +308,46 @@ function App() {
         <section className="result">
           <h2>Submitted</h2>
           <pre>{JSON.stringify(submitted, null, 2)}</pre>
+        </section>
+      )}
+
+      {speech.debug && (
+        <WhisperSettingsPanel
+          settings={whisperSettings}
+          onChange={updateWhisperSettings}
+        />
+      )}
+
+      {speech.debug && (
+        <section className="debug">
+          <h2>Voice debug</h2>
+          <p className="hint">
+            Each clip sent to Whisper, newest first. Play one back to hear
+            exactly what the server got.
+          </p>
+          {speech.debugClips.length === 0 && (
+            <p className="hint">No clips yet. Click the mic and speak.</p>
+          )}
+          <ol>
+            {speech.debugClips.map((clip) => (
+              <li key={clip.id} className={clip.ignored ? 'ignored' : ''}>
+                <audio controls src={clip.url} />
+                <a href={clip.url} download={`clip-${clip.id}.wav`}>
+                  Download clip
+                </a>
+                <div>
+                  <code>"{clip.text}"</code>
+                  {clip.ignored && <span> (ignored as noise)</span>}
+                </div>
+                <div className="hint">
+                  {clip.seconds.toFixed(1)}s · peak level{' '}
+                  {Math.round(clip.peak * 100)}%
+                  {clip.peak < 0.1 && ' · very quiet, move closer to the mic'}
+                  {clip.peak > 0.98 && ' · clipping, too loud'}
+                </div>
+              </li>
+            ))}
+          </ol>
         </section>
       )}
     </main>
