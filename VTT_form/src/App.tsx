@@ -2,8 +2,8 @@ import { useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
 import './App.css'
 import { useSpeechRecognition } from './useSpeechRecognition'
 import {
+  extractFields,
   looksLikeRequest,
-  matchFieldLabel,
   normalizeForField,
   type FieldName,
 } from './voiceParser'
@@ -74,54 +74,80 @@ function App() {
   const labelOf = (name: FieldName) =>
     FIELDS.find((f) => f.name === name)!.label
 
+  /** Clean up a spoken value and put it in the field. Returns a summary, or null on failure. */
+  const applyValue = (field: FieldName, spoken: string, append = false) => {
+    const value = normalizeForField(field, spoken)
+    if (value === null) {
+      setErrors((prev) => ({
+        ...prev,
+        [field]: `Couldn't understand "${spoken}" as a date. Try "12 March 1990".`,
+      }))
+      return null
+    }
+    const current = valuesRef.current[field]
+    const next = append && current ? `${current} ${value}` : value
+    setField(field, next)
+    return `${labelOf(field)}: ${next}`
+  }
+
   /**
-   * Route one finished phrase to a field:
-   * 1. "my email is ...", "change my first name to Alex" → the named field
-   * 2. otherwise the field the cursor is in
-   * 3. otherwise the first empty field
+   * Route one finished phrase to fields:
+   * 1. Every field named anywhere in it ("Hi, my name is Venu Gopal and
+   *    my email is ...") gets its value.
+   * 2. Otherwise a short phrase goes to the field the cursor is in, or
+   *    the first empty field.
    */
   const handleTranscript = (text: string) => {
-    const labelled = matchFieldLabel(text)
-    const current = valuesRef.current
+    const mentions = extractFields(text)
 
-    if (!labelled && looksLikeRequest(text)) {
+    if (mentions.length > 0) {
+      const missing = mentions.filter((m) => !m.spoken.trim())
+      if (missing.length === mentions.length) {
+        setLastHeard(`What should ${labelOf(missing[0].field)} be?`)
+        return
+      }
+      const filled = mentions
+        .filter((m) => m.spoken.trim())
+        .map((m) => applyValue(m.field, m.spoken))
+        .filter(Boolean)
+      if (filled.length) setLastHeard(filled.join(' · '))
+      return
+    }
+
+    if (looksLikeRequest(text)) {
       setLastHeard(
         `Heard "${text}", but not which field. Try "change my first name to Alex".`,
       )
       return
     }
-    if (labelled && !labelled.rest.trim()) {
-      setLastHeard(`What should ${labelOf(labelled.field)} be?`)
-      return
-    }
 
+    const current = valuesRef.current
     const target =
-      labelled?.field ??
-      activeField ??
-      FIELDS.find((f) => !current[f.name].trim())?.name
-
+      activeField ?? FIELDS.find((f) => !current[f.name].trim())?.name
     if (!target) {
       setLastHeard(`Heard "${text}", but every field is already filled.`)
       return
     }
 
-    const spoken = labelled ? labelled.rest : text
-    const value = normalizeForField(target, spoken)
-    if (value === null) {
-      setErrors((prev) => ({
-        ...prev,
-        [target]: `Couldn't understand "${spoken}" as a date. Try "12 March 1990".`,
-      }))
+    // A whole sentence with no field named is small talk, not a value,
+    // e.g. "Hi, how are you?" shouldn't become someone's first name.
+    const words = text.trim().split(/\s+/).length
+    const maxWords =
+      target === 'firstName' || target === 'lastName'
+        ? 3
+        : target === 'address'
+          ? Infinity
+          : 12
+    if (words > maxWords) {
+      setLastHeard(
+        `Heard "${text}", but not which field it's for. Try "my name is…" or click into a field first.`,
+      )
       return
     }
 
     // Dictating into the address you're editing adds to it.
-    const next =
-      target === 'address' && !labelled && current.address
-        ? `${current.address} ${value}`
-        : value
-    setField(target, next)
-    setLastHeard(`${labelOf(target)}: ${next}`)
+    const summary = applyValue(target, text, target === 'address' && activeField === 'address')
+    if (summary) setLastHeard(summary)
   }
 
   const speech = useSpeechRecognition(handleTranscript)
@@ -270,6 +296,39 @@ function App() {
         <section className="result">
           <h2>Submitted</h2>
           <pre>{JSON.stringify(submitted, null, 2)}</pre>
+        </section>
+      )}
+
+      {speech.debug && (
+        <section className="debug">
+          <h2>Voice debug</h2>
+          <p className="hint">
+            Each clip sent to Whisper, newest first. Play one back to hear
+            exactly what the server got.
+          </p>
+          {speech.debugClips.length === 0 && (
+            <p className="hint">No clips yet. Click the mic and speak.</p>
+          )}
+          <ol>
+            {speech.debugClips.map((clip) => (
+              <li key={clip.id} className={clip.ignored ? 'ignored' : ''}>
+                <audio controls src={clip.url} />
+                <a href={clip.url} download={`clip-${clip.id}.wav`}>
+                  Download clip
+                </a>
+                <div>
+                  <code>"{clip.text}"</code>
+                  {clip.ignored && <span> (ignored as noise)</span>}
+                </div>
+                <div className="hint">
+                  {clip.seconds.toFixed(1)}s · peak level{' '}
+                  {Math.round(clip.peak * 100)}%
+                  {clip.peak < 0.1 && ' · very quiet, move closer to the mic'}
+                  {clip.peak > 0.98 && ' · clipping, too loud'}
+                </div>
+              </li>
+            ))}
+          </ol>
         </section>
       )}
     </main>

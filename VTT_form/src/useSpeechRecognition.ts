@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createLocalWhisperTranscriber } from './transcribers/localWhisper'
+import { createLocalWhisperTranscriber, encodeWav } from './transcribers/localWhisper'
 import { WHISPER_RATE } from './transcribers/types'
 
 /*
@@ -11,14 +11,41 @@ import { WHISPER_RATE } from './transcribers/types'
  * each pause.
  */
 
-// A phrase ends after this much silence...
-const SILENCE_MS = 700
+// A phrase ends after this much silence. Long enough to survive the
+// natural pauses people make mid-sentence, e.g. while spelling an email.
+const SILENCE_MS = 1100
 // ...and must contain at least this much speech to be sent.
-const MIN_SPEECH_MS = 300
-// Keep a little audio from before speech started, so first syllables aren't clipped.
-const PRE_ROLL_MS = 300
+const MIN_SPEECH_MS = 250
+// Keep audio from before speech was detected, so soft first sounds
+// ("f", "s", "h") aren't clipped.
+const PRE_ROLL_MS = 500
 // Cut long monologues so each clip stays short.
 const MAX_PHRASE_MS = 15000
+
+// Loudness thresholds, relative to the room's background level.
+// Starting a phrase needs a clear jump; once talking, quieter sounds
+// (trailing consonants, soft words) still count as speech.
+const START_RATIO = 3
+const CONTINUE_RATIO = 1.8
+const MIN_START_LEVEL = 0.01
+const MIN_CONTINUE_LEVEL = 0.006
+
+// Add ?debug to the URL to see and replay every clip sent to Whisper.
+const DEBUG =
+  typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')
+const MAX_DEBUG_CLIPS = 10
+
+export type DebugClip = {
+  id: number
+  /** Playable WAV of exactly what was sent. */
+  url: string
+  seconds: number
+  /** Loudest moment, 0–1; very low values mean the mic level is too quiet. */
+  peak: number
+  /** Raw text from Whisper, before any cleanup or field matching. */
+  text: string
+  ignored: boolean
+}
 
 // Captures raw mic samples in batches. Inlined so there's no extra file to serve.
 const RECORDER_WORKLET = `
@@ -98,6 +125,8 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(0)
   const [engine] = useState(createLocalWhisperTranscriber)
+  const [debugClips, setDebugClips] = useState<DebugClip[]>([])
+  const nextClipId = useRef(0)
   const stopAudio = useRef<(() => void) | null>(null)
   // Progress is only shown once the user has clicked the mic, not during
   // the background check on page load.
@@ -121,7 +150,24 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
       try {
         const audio = await to16k(concat(chunks), rate)
         const text = (await engine.transcribe(audio)).trim()
-        if (!isNoise(text)) onFinalRef.current(text)
+        const ignored = isNoise(text)
+        if (DEBUG) {
+          const clip: DebugClip = {
+            id: nextClipId.current++,
+            url: URL.createObjectURL(encodeWav(audio)),
+            seconds: audio.length / WHISPER_RATE,
+            peak: audio.reduce((m, v) => Math.max(m, Math.abs(v)), 0),
+            text,
+            ignored,
+          }
+          console.debug('[voice] clip', clip)
+          setDebugClips((prev) => {
+            const next = [clip, ...prev]
+            next.slice(MAX_DEBUG_CLIPS).forEach((c) => URL.revokeObjectURL(c.url))
+            return next.slice(0, MAX_DEBUG_CLIPS)
+          })
+        }
+        if (!ignored) onFinalRef.current(text)
       } catch (err) {
         setError(`Transcription failed: ${message(err)}`)
       } finally {
@@ -149,7 +195,15 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
       const [stream] = await Promise.all([
         navigator.mediaDevices
           .getUserMedia({
-            audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+            audio: {
+              channelCount: 1,
+              echoCancellation: true,
+              // Browser noise suppression smears consonants, which hurts
+              // Whisper more than the background noise it removes.
+              noiseSuppression: false,
+              // Keeps quiet and loud speakers at a similar level.
+              autoGainControl: true,
+            },
           })
           .catch((err: unknown) => {
             const name = err instanceof Error ? err.name : ''
@@ -190,9 +244,12 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
         const chunk = e.data
         const ms = msPer(chunk.length)
         const level = rms(chunk)
-        const isSpeech = level > Math.max(0.01, noiseFloor * 3)
+        const inPhrase = phrase.length > 0
+        const isSpeech = inPhrase
+          ? level > Math.max(MIN_CONTINUE_LEVEL, noiseFloor * CONTINUE_RATIO)
+          : level > Math.max(MIN_START_LEVEL, noiseFloor * START_RATIO)
 
-        if (phrase.length === 0) {
+        if (!inPhrase) {
           if (!isSpeech) {
             // Slowly learn the room's background level while nobody's talking.
             noiseFloor = noiseFloor * 0.95 + level * 0.05
@@ -271,5 +328,8 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
     error,
     start,
     stop,
+    /** Only filled when the page is opened with ?debug. */
+    debug: DEBUG,
+    debugClips,
   }
 }

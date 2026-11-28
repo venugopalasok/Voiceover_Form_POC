@@ -12,8 +12,14 @@ export const WHISPER_SERVER_URL = (
 
 const REQUEST_TIMEOUT_MS = 30_000
 
+// Context for Whisper: tells it what kind of speech to expect, which helps
+// with names, spelled-out emails and numbers. Kept short and free of
+// example values so it can't leak them into transcripts.
+const PROMPT =
+  'Dictating a personal details form: first name, last name, email address, phone number, date of birth, home address.'
+
 /** Wrap 16 kHz mono float samples in a 16-bit PCM WAV file. */
-function encodeWav(samples: Float32Array): Blob {
+export function encodeWav(samples: Float32Array): Blob {
   const header = 44
   const view = new DataView(new ArrayBuffer(header + samples.length * 2))
   const text = (offset: number, s: string) =>
@@ -73,10 +79,18 @@ export function createLocalWhisperTranscriber(): Transcriber {
       const run = async () => {
         const form = new FormData()
         form.append('file', encodeWav(audio), 'phrase.wav')
+        // Beam search: weigh several candidate transcriptions instead of
+        // committing to the most likely word at each step. The server's
+        // default is greedy (-bs -1). Costs little on short clips.
+        form.append('beam_size', '5')
         form.append('temperature', '0.0')
         form.append('temperature_inc', '0.2')
         form.append('no_speech_thold', '0.6')
         form.append('response_format', 'json')
+        // Turbo is multilingual; short clips can be mistaken for another
+        // language unless we say it's English.
+        form.append('language', 'en')
+        form.append('prompt', PROMPT)
 
         let res: Response
         try {
