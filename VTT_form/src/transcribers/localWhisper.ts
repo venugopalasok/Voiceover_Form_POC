@@ -1,22 +1,14 @@
 import { WHISPER_RATE, type Transcriber } from './types'
+import { normalizeUrl, type WhisperSettings } from './whisperSettings'
 
 /*
  * Whisper Turbo served by a local whisper.cpp server.
  * Each phrase is sent as a 16 kHz 16-bit WAV to POST /inference.
  *
- * Set VITE_WHISPER_URL in .env.local to point somewhere else.
+ * Server URL and decoding options come from whisperSettings.ts.
  */
-export const WHISPER_SERVER_URL = (
-  import.meta.env.VITE_WHISPER_URL ?? 'http://127.0.0.1:8080'
-).replace(/\/+$/, '')
 
 const REQUEST_TIMEOUT_MS = 30_000
-
-// Context for Whisper: tells it what kind of speech to expect, which helps
-// with names, spelled-out emails and numbers. Kept short and free of
-// example values so it can't leak them into transcripts.
-const PROMPT =
-  'Dictating a personal details form: first name, last name, email address, phone number, date of birth, home address.'
 
 /** Wrap 16 kHz mono float samples in a 16-bit PCM WAV file. */
 export function encodeWav(samples: Float32Array): Blob {
@@ -46,30 +38,41 @@ export function encodeWav(samples: Float32Array): Blob {
   return new Blob([view.buffer], { type: 'audio/wav' })
 }
 
-const unreachable = () =>
-  new Error(
-    `Can't reach the speech server at ${WHISPER_SERVER_URL}. Is whisper.cpp running?`,
-  )
+const unreachable = (url: string) =>
+  new Error(`Can't reach the speech server at ${url}. Is whisper.cpp running?`)
 
-export function createLocalWhisperTranscriber(): Transcriber {
+/**
+ * Settings are read on every request, so `setSettings` changes apply to
+ * the next phrase without restarting the mic.
+ */
+export function createLocalWhisperTranscriber(
+  initial: WhisperSettings,
+): Transcriber & { setSettings(next: WhisperSettings): void } {
+  let settings = initial
   let ready: Promise<void> | null = null
+  let checkedUrl = ''
   let queue: Promise<unknown> = Promise.resolve()
 
   return {
-    label: 'Whisper Turbo (local server)',
+    label: 'Whisper (local server)',
 
-    /** Check the server is up. */
+    setSettings(next) {
+      settings = next
+    },
+
+    /** Check the server is up. Checks again if the URL has changed. */
     load() {
-      ready ??= fetch(WHISPER_SERVER_URL, {
-        signal: AbortSignal.timeout(5000),
-      })
+      const url = normalizeUrl(settings.serverUrl)
+      if (url !== checkedUrl) ready = null
+      checkedUrl = url
+      ready ??= fetch(url, { signal: AbortSignal.timeout(5000) })
         .then((res) => {
           if (!res.ok) throw new Error(`Speech server replied ${res.status}.`)
         })
         .catch((err: unknown) => {
           ready = null
           throw err instanceof TypeError || (err as Error).name === 'TimeoutError'
-            ? unreachable()
+            ? unreachable(url)
             : err
         })
       return ready
@@ -77,24 +80,26 @@ export function createLocalWhisperTranscriber(): Transcriber {
 
     transcribe(audio) {
       const run = async () => {
+        const s = settings
+        const url = normalizeUrl(s.serverUrl)
         const form = new FormData()
         form.append('file', encodeWav(audio), 'phrase.wav')
-        // Beam search: weigh several candidate transcriptions instead of
+        // Beam search weighs several candidate transcriptions instead of
         // committing to the most likely word at each step. The server's
-        // default is greedy (-bs -1). Costs little on short clips.
-        form.append('beam_size', '5')
-        form.append('temperature', '0.0')
-        form.append('temperature_inc', '0.2')
-        form.append('no_speech_thold', '0.6')
+        // own default is greedy (-bs -1).
+        form.append('beam_size', String(s.beamSize))
+        form.append('temperature', String(s.temperature))
+        form.append('temperature_inc', String(s.temperatureInc))
+        form.append('no_speech_thold', String(s.noSpeechThreshold))
         form.append('response_format', 'json')
         // Turbo is multilingual; short clips can be mistaken for another
-        // language unless we say it's English.
-        form.append('language', 'en')
-        form.append('prompt', PROMPT)
+        // language unless we name it.
+        form.append('language', s.language.trim() || 'auto')
+        if (s.prompt.trim()) form.append('prompt', s.prompt.trim())
 
         let res: Response
         try {
-          res = await fetch(`${WHISPER_SERVER_URL}/inference`, {
+          res = await fetch(`${url}/inference`, {
             method: 'POST',
             body: form,
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -103,7 +108,7 @@ export function createLocalWhisperTranscriber(): Transcriber {
           ready = null
           throw (err as Error).name === 'TimeoutError'
             ? new Error('The speech server took too long to respond.')
-            : unreachable()
+            : unreachable(url)
         }
         if (!res.ok) {
           throw new Error(`Speech server error ${res.status}: ${await res.text()}`)

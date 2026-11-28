@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createLocalWhisperTranscriber, encodeWav } from './transcribers/localWhisper'
 import { WHISPER_RATE } from './transcribers/types'
+import type { WhisperSettings } from './transcribers/whisperSettings'
 
 /*
  * Speech-to-text using Whisper Turbo on a locally hosted whisper.cpp
@@ -111,7 +112,10 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 type Stage = 'idle' | 'loading' | 'listening'
 
-export function useSpeechRecognition(onFinal: (text: string) => void) {
+export function useSpeechRecognition(
+  onFinal: (text: string) => void,
+  settings: WhisperSettings,
+) {
   const supported =
     typeof window !== 'undefined' &&
     !!navigator.mediaDevices?.getUserMedia &&
@@ -124,7 +128,11 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
   const [interim, setInterim] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(0)
-  const [engine] = useState(createLocalWhisperTranscriber)
+  const [engine] = useState(() => createLocalWhisperTranscriber(settings))
+  // Settings changes apply to the next phrase, without restarting the mic.
+  useEffect(() => {
+    engine.setSettings(settings)
+  }, [engine, settings])
   const [debugClips, setDebugClips] = useState<DebugClip[]>([])
   const nextClipId = useRef(0)
   const stopAudio = useRef<(() => void) | null>(null)

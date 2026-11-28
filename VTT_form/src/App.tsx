@@ -7,6 +7,12 @@ import {
   normalizeForField,
   type FieldName,
 } from './voiceParser'
+import {
+  loadSettings,
+  saveSettings,
+  type WhisperSettings,
+} from './transcribers/whisperSettings'
+import { WhisperSettingsPanel } from './WhisperSettingsPanel'
 
 type PersonDetails = Record<FieldName, string>
 
@@ -63,6 +69,12 @@ function App() {
   // Mirror of `values` that updates synchronously, so several phrases
   // recognised in one go each see the fields the previous one filled.
   const valuesRef = useRef<PersonDetails>(EMPTY)
+  const [whisperSettings, setWhisperSettings] = useState<WhisperSettings>(loadSettings)
+
+  const updateWhisperSettings = (next: WhisperSettings) => {
+    setWhisperSettings(next)
+    saveSettings(next)
+  }
 
   // Used by both typing and voice input.
   const setField = (name: FieldName, value: string) => {
@@ -150,7 +162,7 @@ function App() {
     if (summary) setLastHeard(summary)
   }
 
-  const speech = useSpeechRecognition(handleTranscript)
+  const speech = useSpeechRecognition(handleTranscript, whisperSettings)
   const listening = speech.listening
 
   const toggleListening = () => {
@@ -297,6 +309,13 @@ function App() {
           <h2>Submitted</h2>
           <pre>{JSON.stringify(submitted, null, 2)}</pre>
         </section>
+      )}
+
+      {speech.debug && (
+        <WhisperSettingsPanel
+          settings={whisperSettings}
+          onChange={updateWhisperSettings}
+        />
       )}
 
       {speech.debug && (
