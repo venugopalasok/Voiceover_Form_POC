@@ -59,6 +59,8 @@ function App() {
   const [values, setValues] = useState<PersonDetails>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({})
   const [submitted, setSubmitted] = useState<PersonDetails | null>(null)
+  // Toggled by the mic button; speech recognition will hook in here.
+  const [listening, setListening] = useState(false)
 
   // Exposed as a plain setter so a voice handler can call it too.
   const setField = (name: FieldName, value: string) => {
@@ -89,7 +91,34 @@ function App() {
   return (
     <main className="page">
       <form className="details-form" onSubmit={handleSubmit} noValidate>
-        <h1>Your details</h1>
+        <div className="form-header">
+          <h1>Your details</h1>
+          <button
+            type="button"
+            className={`mic-button ${listening ? 'listening' : ''}`}
+            onClick={() => setListening((on) => !on)}
+            aria-pressed={listening}
+            aria-label={listening ? 'Stop voice input' : 'Start voice input'}
+            title={listening ? 'Stop voice input' : 'Start voice input'}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="9" y="2" width="6" height="12" rx="3" />
+              <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+              <line x1="12" y1="18" x2="12" y2="22" />
+              <line x1="8" y1="22" x2="16" y2="22" />
+            </svg>
+          </button>
+        </div>
 
         <div className="grid">
           {FIELDS.map((field) => {

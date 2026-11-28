@@ -19,6 +19,60 @@
   font-size: 1.5rem;
 }
 
+.form-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.mic-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid #b8b8c0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.mic-button:hover {
+  border-color: #6b5bff;
+  color: #6b5bff;
+}
+
+.mic-button:focus-visible {
+  outline: 2px solid #6b5bff;
+  outline-offset: 2px;
+}
+
+.mic-button.listening {
+  background: #c0392b;
+  border-color: #c0392b;
+  color: #fff;
+  animation: mic-pulse 1.4s ease-out infinite;
+}
+
+@keyframes mic-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(192, 57, 43, 0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 12px rgba(192, 57, 43, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mic-button.listening {
+    animation: none;
+  }
+}
+
 .grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
