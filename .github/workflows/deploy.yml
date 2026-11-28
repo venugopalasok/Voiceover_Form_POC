@@ -1,4 +1,6 @@
-# Builds the Vite app in VTT_form and publishes it to GitHub Pages.
+# Builds the Vite app in VTT_form and pushes the result to the gh-pages
+# branch. In Settings → Pages, set Source to "Deploy from a branch" and
+# pick gh-pages, / (root).
 name: Deploy to GitHub Pages
 
 on:
@@ -8,9 +10,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  # Needed to push the built site to the gh-pages branch.
+  contents: write
 
 # One deployment at a time; don't cancel one that's already running.
 concurrency:
@@ -22,7 +23,7 @@ defaults:
     working-directory: VTT_form
 
 jobs:
-  build:
+  deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,10 +33,6 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: VTT_form/package-lock.json
-
-      - name: Set up Pages
-        id: pages
-        uses: actions/configure-pages@v5
 
       - run: npm ci
 
@@ -66,19 +63,14 @@ jobs:
 
       # The site is served from /<repo-name>/, so asset paths need that prefix.
       - name: Build
-        run: npm run build -- --base="${{ steps.pages.outputs.base_path }}/"
+        run: npm run build -- --base="/${{ github.event.repository.name }}/"
 
-      - uses: actions/upload-pages-artifact@v3
+      # Replaces the contents of the gh-pages branch with the build output,
+      # creating the branch the first time. Adds .nojekyll so GitHub serves
+      # the files as they are.
+      - name: Publish to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          path: VTT_form/dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy
-        id: deployment
-        uses: actions/deploy-pages@v4
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: VTT_form/dist
+          publish_branch: gh-pages
