@@ -1,19 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  createPromptApiTranscriber,
-  isPromptApiAvailable,
-  PromptApiUnusableError,
-} from './transcribers/promptApi'
-import { WHISPER_RATE, type Transcriber } from './transcribers/types'
-import { createWhisperTranscriber } from './transcribers/whisper'
+import { createLocalWhisperTranscriber } from './transcribers/localWhisper'
+import { WHISPER_RATE } from './transcribers/types'
 
 /*
- * On-device speech-to-text. Uses Chrome's built-in Prompt API (Gemini
- * Nano) when the browser has it, and falls back to Whisper running in
- * the page (transformers.js) everywhere else. Audio never leaves the device.
+ * Speech-to-text using Whisper Turbo on a locally hosted whisper.cpp
+ * server (see transcribers/localWhisper.ts).
  *
- * Neither engine transcribes a live stream, so we record the mic
- * continuously and cut it into phrases at each pause.
+ * The server transcribes whole clips rather than a live stream, so we
+ * record the mic continuously and send one clip per phrase, cutting at
+ * each pause.
  */
 
 // A phrase ends after this much silence...
@@ -59,7 +54,7 @@ function concat(chunks: Float32Array[]) {
   return out
 }
 
-/** Resample to 16 kHz mono, which both engines handle well. */
+/** Resample to the 16 kHz mono Whisper expects. */
 async function to16k(samples: Float32Array, fromRate: number) {
   if (fromRate === WHISPER_RATE) return samples
   const length = Math.ceil((samples.length * WHISPER_RATE) / fromRate)
@@ -73,7 +68,7 @@ async function to16k(samples: Float32Array, fromRate: number) {
   return (await ctx.startRendering()).getChannelData(0)
 }
 
-// What the engines sometimes "hear" in silence or noise.
+// What Whisper sometimes "hears" in silence or noise.
 const isNoise = (text: string) =>
   !text ||
   /^[[(].*[\])]$/.test(text) || // [BLANK_AUDIO], (music), ...
@@ -102,60 +97,22 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
   const [interim, setInterim] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(0)
-  const [engineLabel, setEngineLabel] = useState<string | null>(null)
-
-  const engineRef = useRef<Promise<Transcriber> | null>(null)
+  const [engine] = useState(createLocalWhisperTranscriber)
   const stopAudio = useRef<(() => void) | null>(null)
   // Progress is only shown once the user has clicked the mic, not during
-  // a silent background preload.
+  // the background check on page load.
   const showProgress = useRef(false)
   const onFinalRef = useRef(onFinal)
   useEffect(() => {
     onFinalRef.current = onFinal
   })
 
-  /** Pick the engine once: Chrome's Prompt API if present, else Whisper. */
-  const getEngine = useCallback(() => {
-    engineRef.current ??= isPromptApiAvailable().then((ok) => {
-      const engine = ok ? createPromptApiTranscriber() : createWhisperTranscriber()
-      setEngineLabel(engine.label)
-      return engine
-    })
-    return engineRef.current
-  }, [])
-
-  /** Swap to Whisper when the Prompt API turns out not to work. */
-  const fallBackToWhisper = useCallback(async () => {
-    const old = await engineRef.current
-    old?.dispose()
-    const whisper = createWhisperTranscriber()
-    engineRef.current = Promise.resolve(whisper)
-    setEngineLabel(whisper.label)
-    return whisper
-  }, [])
-
-  /**
-   * Load the chosen engine. `fromClick` is false for the background
-   * preload, which must never start a download.
-   */
   const loadModel = useCallback(
-    async (fromClick: boolean) => {
-      const onProgress = (msg: string) => {
+    () =>
+      engine.load((msg) => {
         if (showProgress.current) setInterim(msg)
-      }
-      let engine = await getEngine()
-      try {
-        await engine.load(onProgress)
-      } catch (err) {
-        if (!(err instanceof PromptApiUnusableError)) throw err
-        engine = await fallBackToWhisper()
-        if (fromClick || (await engine.canLoadSilently())) {
-          await engine.load(onProgress)
-        }
-      }
-      return engine
-    },
-    [getEngine, fallBackToWhisper],
+      }),
+    [engine],
   )
 
   const transcribe = useCallback(
@@ -163,19 +120,7 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
       setPending((n) => n + 1)
       try {
         const audio = await to16k(concat(chunks), rate)
-        let engine = await getEngine()
-        let text: string
-        try {
-          text = await engine.transcribe(audio.slice())
-        } catch (err) {
-          if (!(err instanceof PromptApiUnusableError)) throw err
-          // Retry this phrase with Whisper and use it from now on.
-          engine = await fallBackToWhisper()
-          await engine.load((msg) => setInterim(msg))
-          setInterim('')
-          text = await engine.transcribe(audio)
-        }
-        text = text.trim()
+        const text = (await engine.transcribe(audio)).trim()
         if (!isNoise(text)) onFinalRef.current(text)
       } catch (err) {
         setError(`Transcription failed: ${message(err)}`)
@@ -183,7 +128,7 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
         setPending((n) => n - 1)
       }
     },
-    [getEngine, fallBackToWhisper],
+    [engine],
   )
 
   const stop = useCallback(() => {
@@ -200,9 +145,7 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
     showProgress.current = true
 
     try {
-      // Ask for the mic and load the model at the same time. Starting the
-      // load here, inside the click, matters: Chrome only allows the
-      // built-in model to download in response to a user action.
+      // Ask for the mic and check the speech server at the same time.
       const [stream] = await Promise.all([
         navigator.mediaDevices
           .getUserMedia({
@@ -212,9 +155,7 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
             const name = err instanceof Error ? err.name : ''
             throw new Error(MIC_ERRORS[name] ?? message(err))
           }),
-        loadModel(true).catch((err: unknown) => {
-          throw new Error(`Couldn't load the speech model: ${message(err)}`)
-        }),
+        loadModel(),
       ])
 
       const ctx = new AudioContext()
@@ -302,38 +243,27 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
     }
   }, [supported, loadModel, transcribe])
 
-  // Choose the engine on page load, and if its model is already on this
-  // device, load it now so the mic is ready the moment it's clicked.
-  // Nothing is downloaded until the user clicks the mic.
+  // Check the speech server on page load so the first click is quick.
+  // Errors only show once the user clicks the mic.
   useEffect(() => {
-    if (!supported) return
-    let cancelled = false
-    void getEngine()
-      .then((engine) => engine.canLoadSilently())
-      .then((silent) => {
-        if (silent && !cancelled) loadModel(false).catch(() => {})
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [supported, getEngine, loadModel])
+    if (supported) loadModel().catch(() => {})
+  }, [supported, loadModel])
 
-  // Release the mic and the model if the component unmounts.
+  // Release the mic if the component unmounts.
   useEffect(
     () => () => {
       stopAudio.current?.()
-      void engineRef.current?.then((e) => e.dispose())
+      engine.dispose()
     },
-    [],
+    [engine],
   )
 
   const transcribing = pending > 0
   return {
     supported,
     unsupportedReason,
-    /** Which engine is in use, once chosen, e.g. "Chrome built-in AI". */
-    engineLabel,
+    /** Which engine is in use, e.g. "Whisper Turbo (local server)". */
+    engineLabel: engine.label,
     /** True from the click until the mic is off (includes model loading). */
     listening: stage !== 'idle',
     loading: stage === 'loading',
