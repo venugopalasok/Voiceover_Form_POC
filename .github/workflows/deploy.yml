@@ -36,12 +36,15 @@ jobs:
 
       - run: npm ci
 
-      # Optional: override the app's Whisper defaults for the deployed site
+      # Optional: override the app's speech defaults for the deployed site
       # under Settings → Secrets and variables → Actions → Variables.
       # Only variables that are set are written, so the rest keep the
-      # defaults from src/transcribers/whisperSettings.ts.
+      # defaults from src/transcribers/speechSettings.ts. Never put an API
+      # key here: everything in it is built into the public site.
       - name: Write Whisper settings from repository variables
         env:
+          VITE_SPEECH_MODEL: ${{ vars.VITE_SPEECH_MODEL }}
+          VITE_SPEECH_URL: ${{ vars.VITE_SPEECH_URL }}
           VITE_WHISPER_URL: ${{ vars.VITE_WHISPER_URL }}
           VITE_WHISPER_LANGUAGE: ${{ vars.VITE_WHISPER_LANGUAGE }}
           VITE_WHISPER_PROMPT: ${{ vars.VITE_WHISPER_PROMPT }}
@@ -51,7 +54,7 @@ jobs:
           VITE_WHISPER_NO_SPEECH_THOLD: ${{ vars.VITE_WHISPER_NO_SPEECH_THOLD }}
         run: |
           : > .env.production.local
-          for name in VITE_WHISPER_URL VITE_WHISPER_LANGUAGE VITE_WHISPER_PROMPT \
+          for name in VITE_SPEECH_MODEL VITE_SPEECH_URL VITE_WHISPER_URL VITE_WHISPER_LANGUAGE VITE_WHISPER_PROMPT \
               VITE_WHISPER_BEAM_SIZE VITE_WHISPER_TEMPERATURE \
               VITE_WHISPER_TEMPERATURE_INC VITE_WHISPER_NO_SPEECH_THOLD; do
             value="${!name}"
