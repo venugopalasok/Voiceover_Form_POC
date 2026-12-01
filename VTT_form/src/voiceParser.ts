@@ -103,7 +103,22 @@ const NOT_NAME = new Set(
   ),
 )
 
+const SPELLABLE = new Set<Target>(['firstName', 'lastName', 'fullName', 'address'])
+
+/**
+ * Cut a field's value out of what followed its mention. Spelled-out
+ * letters are applied first, so "Ashok, that's A-S-H-O-K" isn't cut at
+ * ", that's" as small talk.
+ */
 function trimValue(target: Target, raw: string): string {
+  if (SPELLABLE.has(target)) {
+    const { rest, spelled } = takeSpelling(raw)
+    if (spelled.length) return applySpelling(trimSpoken(target, rest), spelled)
+  }
+  return trimSpoken(target, raw)
+}
+
+function trimSpoken(target: Target, raw: string): string {
   let value = raw
   const end = VALUE_END.exec(value)
   if (end) value = value.slice(0, end.index)
@@ -114,7 +129,8 @@ function trimValue(target: Target, raw: string): string {
   if (target === 'firstName' || target === 'lastName' || target === 'fullName') {
     const words: string[] = []
     for (const w of value.split(/[,.!?;]/)[0].trim().split(/\s+/)) {
-      if (!w || NOT_NAME.has(w.toLowerCase())) break
+      // A capital "A" in a name is an initial ("A K Ashok"), not "a".
+      if (!w || (NOT_NAME.has(w.toLowerCase()) && w !== 'A')) break
       words.push(w)
     }
     value = words.slice(0, target === 'fullName' ? 4 : 3).join(' ')
@@ -179,7 +195,11 @@ export function extractFields(text: string): FieldMention[] {
 
   if (fullName === null && !found.some((f) => f.target === 'firstName')) {
     const intro = INTRO.exec(text)
-    if (intro) fullName = trimValue('fullName', intro[1])
+    if (intro) {
+      // "I'm Venu, V-E-N-U": apply a spelling that follows the name.
+      const { spelled } = takeSpelling(text.slice(intro.index + intro[0].length))
+      fullName = applySpelling(trimValue('fullName', intro[1]), spelled)
+    }
   }
 
   if (fullName !== null) {
@@ -209,6 +229,31 @@ export function extractFields(text: string): FieldMention[] {
  * rather than a value, so they shouldn't be typed into a field.
  */
 export const looksLikeRequest = (text: string) => LOOKS_LIKE_REQUEST.test(text)
+
+// Things people say between answers that are never a field's value.
+// Real first names that double as words ("Will", "Sunny") aren't here.
+const FILLER_PHRASES =
+  /\b(?:thank you|thanks a lot|you know|i mean|hold on|let me see|let me think|let's see|one second|one moment|just a (?:second|moment)|that's it|that's all|go ahead|got it|all right|uh huh|mm hmm)\b/g
+const FILLER_WORDS = new Set(
+  'so um umm uh uhh uhm huh er erm ah ahh oh hmm hm mm mhm okay ok yeah yes yep yup no nope right alright well and also then now sure hi hello hey thanks bye wait sorry actually basically like anyway next done fine cool great good perfect'.split(
+    ' ',
+  ),
+)
+
+/**
+ * True for a phrase made only of filler, like "So.", "Um, okay" or
+ * "Yeah, thank you". These go nowhere rather than into an empty field.
+ */
+export function isFiller(text: string): boolean {
+  const words = text
+    .toLowerCase()
+    .replace(/[’]/g, "'")
+    .replace(FILLER_PHRASES, ' ')
+    .replace(/[^\p{L}\p{N}'\s-]/gu, ' ')
+    .split(/[\s-]+/)
+    .filter(Boolean)
+  return words.every((w) => FILLER_WORDS.has(w))
+}
 
 const NUMBER_WORDS: Record<string, string> = {
   zero: '0', oh: '0', o: '0', one: '1', two: '2', three: '3', four: '4',
@@ -424,6 +469,212 @@ function toIsoDate(s: string): string | null {
   return null
 }
 
+/* ------------------------------------------------------------- spelling */
+
+/*
+ * Names and addresses spelled out letter by letter: "my last name is
+ * Ashok, A-S-H-O-K". Whisper writes the letters as "A-S-H-O-K",
+ * "V, E, N, U" or "S U B R A M", and keeps "double L", "G for Goa",
+ * "O'B-R-I-E-N" and "hyphen".
+ */
+
+// "that's V-E-N-U", "spelled A-S-H-O-K": words before a spelling, dropped
+// along with it.
+const SPELL_INTRO =
+  /(?:[\s,.;:]*\b(?:that's|that is|thats|it's|it is|which is|spelled|spelt|spelling)(?:\s+as)?)*[\s,.;:]*$/i
+
+const SYMBOL_WORDS: Record<string, string> = {
+  hyphen: '-',
+  dash: '-',
+  apostrophe: "'",
+}
+
+// One letter of a spelling: "A", "O'B" (O'Brien), "O'".
+const isLetterPart = (p: string) =>
+  (p.replace(/'/g, '').length === 1 && /[a-z]/i.test(p)) || /^[a-z]'[a-z]$/i.test(p)
+
+type Run = { start: number; end: number; word: string }
+
+/**
+ * Find letter-by-letter spellings. A spelling is letters joined by
+ * hyphens or commas ("A-S-H-O-K", "V, E, N, U"), or at least four
+ * spaced-out letters ("S U B R"). Fewer spaced letters, or letters
+ * straight before a name ("A K Ashok"), are initials.
+ */
+function findSpelledRuns(s: string): Run[] {
+  const tokens = [...s.matchAll(/\S+/g)].map((m) => {
+    const raw = m[0]
+    const lead = /^["(]*/.exec(raw)![0].length
+    const core = raw.slice(lead).replace(/[,.;:!?")]+$/, '')
+    const trailing = raw.slice(lead + core.length)
+    const symbol = SYMBOL_WORDS[core.toLowerCase()]
+    const parts = core.split('-')
+    const isLetters = !symbol && core !== '' && parts.every(isLetterPart)
+    return {
+      start: m.index + lead,
+      end: m.index + lead + core.length,
+      core,
+      symbol,
+      isLetters,
+      letterCount: core.replace(/[-']/g, '').length,
+      hyphenated: parts.length > 1,
+      comma: trailing.startsWith(','),
+      // A full stop, question mark etc. ends a spelling.
+      stops: /[.;:!?]/.test(trailing),
+    }
+  })
+  type Tok = (typeof tokens)[number]
+  const single = (t: Tok | undefined) => !!t?.isLetters && !t.hyphenated
+  const wordChunk = (t: Tok) => t.isLetters && t.hyphenated && t.letterCount >= 3
+
+  const runs: Run[] = []
+  for (let i = 0; i < tokens.length; ) {
+    if (!tokens[i].isLetters) {
+      i++
+      continue
+    }
+    let j = i
+    let word = ''
+    let letters = 0
+    let joined = false
+    for (; j < tokens.length; j++) {
+      const t = tokens[j]
+      if (t.symbol) word += t.symbol
+      else if (t.isLetters) {
+        word += t.core.replace(/-/g, '')
+        letters += t.letterCount
+        joined ||= t.hyphenated || t.comma
+      } else break
+      const next = tokens[j + 1]
+      if (t.stops || !next) {
+        j++
+        break
+      }
+      // "V, E, N, U": after a comma, only a single letter carries on.
+      // "V-E-N-U, G-O-P-A-L" / "V-E-N-U G-O-P-A-L" are two words.
+      if ((t.comma && !single(next)) || (wordChunk(t) && wordChunk(next))) {
+        j++
+        break
+      }
+    }
+    // Ignore a dangling "hyphen" at either end.
+    const first = i
+    let last = j - 1
+    while (last > first && tokens[last].symbol) {
+      last--
+      word = word.slice(0, -1)
+    }
+    const next = tokens[last + 1]
+    const end = tokens[last]
+    const initials =
+      next && !end.stops && !end.comma && !next.symbol && /^\p{L}/u.test(next.core)
+    const enough = joined ? letters >= 2 : letters >= 4
+    if (enough && !initials && !tokens[first].symbol) {
+      runs.push({ start: tokens[first].start, end: end.end, word: titleCase(word) })
+    }
+    i = j
+  }
+  return runs
+}
+
+/**
+ * Pull spellings out of a phrase. Returns the phrase without them (and
+ * without "that's" / "spelled" before them) plus the spelled words.
+ */
+function takeSpelling(input: string): { rest: string; spelled: string[] } {
+  const s = input
+    // "G for Goa, O-P-A-L" → "G-O-P-A-L"
+    .replace(/\b([A-Za-z])\s+(?:for|as in)\s+[A-Za-z]+\b,?\s*(?=[A-Za-z]\b)/g, '$1-')
+    // "P-I-double-L-A-I", "I double L" → "L-L"
+    .replace(/\bdouble[\s-]+([A-Za-z])\b/gi, '$1-$1')
+  const runs = findSpelledRuns(s)
+  if (!runs.length) return { rest: input, spelled: [] }
+  let rest = ''
+  let pos = 0
+  for (const run of runs) {
+    rest += s.slice(pos, run.start).replace(SPELL_INTRO, '')
+    pos = run.end
+  }
+  rest += s.slice(pos)
+  return { rest, spelled: runs.map((r) => r.word) }
+}
+
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    }
+    prev = cur
+  }
+  return prev[b.length]
+}
+
+const lettersOf = (s: string) => s.toLowerCase().replace(/[^\p{L}]/gu, '')
+
+/**
+ * Put spelled words in place of the words they spell: the closest match
+ * among the spoken words (up to three, for "Mary Ann" → "Mary-Ann").
+ * With nothing to replace, the spelled words are the value.
+ */
+function applySpelling(value: string, spelled: string[]): string {
+  if (!spelled.length) return value
+  const words = [...value.matchAll(/[\p{L}\p{N}'-]+/gu)].map((m) => ({
+    start: m.index,
+    end: m.index + m[0].length,
+    text: m[0],
+  }))
+  const used = new Set<number>()
+  const swaps: { from: number; to: number; text: string }[] = []
+  const extra: string[] = []
+
+  for (const word of spelled) {
+    const target = lettersOf(word)
+    let best: { i: number; n: number; score: number } | null = null
+    for (let i = 0; i < words.length; i++) {
+      for (let n = 1; n <= 3 && i + n <= words.length; n++) {
+        const span = words.slice(i, i + n)
+        if (span.some((_, k) => used.has(i + k))) break
+        const spoken = lettersOf(span.map((w) => w.text).join(''))
+        if (!spoken) continue
+        const score = editDistance(spoken, target) / Math.max(spoken.length, target.length)
+        if (!best || score < best.score) best = { i, n, score }
+      }
+    }
+    if (!best) {
+      extra.push(word)
+      continue
+    }
+    for (let k = 0; k < best.n; k++) used.add(best.i + k)
+    const first = words[best.i]
+    // Keep a house number stuck to the word: "12indiranagar" → "12 Indiranagar".
+    const digits = /^\d+/.exec(first.text)?.[0]
+    swaps.push({
+      from: first.start,
+      to: words[best.i + best.n - 1].end,
+      text: digits ? `${digits} ${word}` : word,
+    })
+  }
+
+  let out = value
+  for (const s of swaps.sort((a, b) => b.from - a.from)) {
+    out = out.slice(0, s.from) + s.text + out.slice(s.to)
+  }
+  // Only punctuation left ("A-S-H-O-K." → "."): the spelling is the value.
+  const kept = /[\p{L}\p{N}]/u.test(out) ? out.trim() : ''
+  return [kept, ...extra].filter(Boolean).join(' ')
+}
+
+/**
+ * Resolve spelled-out letters in a name or address:
+ * "Ashok, A-S-H-O-K" → "Ashok", "Gopalan, G-O-P-A-L" → "Gopal".
+ */
+export function resolveSpelling(text: string): string {
+  const { rest, spelled } = takeSpelling(text)
+  return applySpelling(rest, spelled)
+}
+
 /**
  * Clean up dictated text for a given field.
  * Returns null when the text can't be turned into a valid value (dates).
@@ -432,7 +683,7 @@ export function normalizeForField(field: FieldName, text: string): string | null
   switch (field) {
     case 'firstName':
     case 'lastName':
-      return titleCase(stripTrailingPunctuation(text))
+      return titleCase(stripTrailingPunctuation(resolveSpelling(text)))
     case 'email':
       return toEmail(text)
     case 'phone':
@@ -440,6 +691,6 @@ export function normalizeForField(field: FieldName, text: string): string | null
     case 'dateOfBirth':
       return toIsoDate(text)
     case 'address':
-      return stripTrailingPunctuation(text)
+      return stripTrailingPunctuation(resolveSpelling(text))
   }
 }

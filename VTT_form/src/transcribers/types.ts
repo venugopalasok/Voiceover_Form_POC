@@ -1,12 +1,15 @@
-/** A speech-to-text engine that turns one recorded phrase into text. */
-export interface Transcriber {
-  /** Shown in the UI, e.g. "Whisper Turbo (local server)". */
-  readonly label: string
-  /** Get ready, e.g. check the server is reachable. Safe to call again. */
-  load(onProgress: (message: string) => void): Promise<void>
-  /** Transcribe 16 kHz mono audio. Calls run one at a time, in order. */
-  transcribe(audio: Float32Array): Promise<string>
-  dispose(): void
+import type { SpeechSettings } from './speechSettings'
+
+/**
+ * One kind of speech server. To support a new one, write a file like
+ * openaiCompatible.ts, add its id to EngineId in models.ts and register
+ * it in index.ts.
+ */
+export interface SpeechEngine {
+  /** Get ready before the mic starts, e.g. check the server is up. */
+  prepare(settings: SpeechSettings): Promise<void>
+  /** Turn one 16 kHz mono phrase into text. */
+  transcribe(audio: Float32Array, settings: SpeechSettings): Promise<string>
 }
 
 export const WHISPER_RATE = 16000

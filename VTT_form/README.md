@@ -1,4 +1,40 @@
-# React + TypeScript + Vite
+# Voice to text form
+
+A details form you can fill in by speaking. Speech is transcribed by a
+speech-to-text server (by default whisper.cpp on this computer) and the
+app picks out the fields.
+
+## Changing the speech model
+
+The models to choose from are listed in
+[`src/transcribers/models.ts`](src/transcribers/models.ts).
+
+- **Try a model while the app runs:** open the app with `?debug` and pick
+  one from **Model** in the Model settings panel. It's saved in that browser.
+- **Change the default:** set `VITE_SPEECH_MODEL` in `.env.local` to the
+  model's id (see [`.env.example`](.env.example)) and restart `npm run dev`.
+  For the GitHub Pages site, set it as a repository variable under
+  Settings → Secrets and variables → Actions → Variables.
+- **Add a model:** add a line to `MODELS` in `models.ts`.
+
+Two kinds of server are supported:
+
+| Server type | `model` means | Notes |
+|---|---|---|
+| `whisper.cpp` | a ggml file in the folder `whisper-server` was started from, e.g. `ggml-large-v3.bin` | The app switches the running server to it (`POST /load`). Empty keeps the server's current model. |
+| `openai` | the model name the server expects | Any server with `POST /v1/audio/transcriptions`: OpenAI, Groq, Speaches, LocalAI, vLLM. |
+
+API keys for cloud servers are entered in the `?debug` panel only. Don't put
+them in `.env.local` or repository variables, because those are built into
+the public site.
+
+To support another kind of server, add a file next to
+`src/transcribers/openaiCompatible.ts`, add its id to `EngineId` in
+`models.ts`, and register it in `src/transcribers/index.ts`.
+
+---
+
+## React + TypeScript + Vite (template notes)
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 

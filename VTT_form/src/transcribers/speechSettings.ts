@@ -1,0 +1,132 @@
+import { findModel, MODELS, type EngineId, type ModelPreset } from './models'
+
+/*
+ * Settings for the speech server, used for every phrase.
+ *
+ * Defaults come from VITE_* variables in .env.local (see .env.example).
+ * The debug panel (?debug) can override them; overrides are saved in
+ * this browser's localStorage.
+ */
+
+export type SpeechSettings = {
+  /** Which kind of server to talk to. */
+  engine: EngineId
+  /** Base URL of the server. */
+  serverUrl: string
+  /** Model to use. See ModelPreset.model in models.ts. */
+  model: string
+  /**
+   * For servers that need one (OpenAI, Groq). Only ever entered in the
+   * debug panel and kept in this browser, never built into the app.
+   */
+  apiKey: string
+  /** Spoken language code, e.g. "en". Empty or "auto" detects it. */
+  language: string
+  /** Context text that tells the model what kind of speech to expect. */
+  prompt: string
+  /** whisper.cpp: candidates weighed per step. 1 is greedy (fastest). */
+  beamSize: number
+  /** 0 always picks the most likely text. Higher is more random. */
+  temperature: number
+  /** whisper.cpp: how much to raise the temperature on a retry. */
+  temperatureInc: number
+  /** whisper.cpp: above this no-speech probability, a clip is silence. */
+  noSpeechThreshold: number
+}
+
+const env = import.meta.env
+
+const num = (value: string | undefined, fallback: number) => {
+  const n = Number(value)
+  return value !== undefined && value !== '' && Number.isFinite(n) ? n : fallback
+}
+
+const WHISPER_CPP_URL = 'http://127.0.0.1:8080'
+const OPENAI_COMPATIBLE_URL = 'http://localhost:8000'
+
+const defaultPreset = findModel(env.VITE_SPEECH_MODEL) ?? MODELS[0]
+if (env.VITE_SPEECH_MODEL && !findModel(env.VITE_SPEECH_MODEL)) {
+  console.warn(
+    `VITE_SPEECH_MODEL="${env.VITE_SPEECH_MODEL}" isn't in src/transcribers/models.ts; using "${defaultPreset.id}".`,
+  )
+}
+
+export const DEFAULT_SETTINGS: SpeechSettings = {
+  engine: defaultPreset.engine,
+  // VITE_WHISPER_URL is the older name for VITE_SPEECH_URL.
+  serverUrl:
+    env.VITE_SPEECH_URL ||
+    env.VITE_WHISPER_URL ||
+    defaultPreset.serverUrl ||
+    (defaultPreset.engine === 'whisper.cpp' ? WHISPER_CPP_URL : OPENAI_COMPATIBLE_URL),
+  model: defaultPreset.model,
+  apiKey: '',
+  language: env.VITE_WHISPER_LANGUAGE ?? 'en',
+  // Kept short and free of example values so it can't leak them into
+  // transcripts.
+  prompt:
+    env.VITE_WHISPER_PROMPT ??
+    'Dictating a personal details form: first name, last name, email address, phone number, date of birth, home address.',
+  beamSize: num(env.VITE_WHISPER_BEAM_SIZE, 5),
+  temperature: num(env.VITE_WHISPER_TEMPERATURE, 0),
+  temperatureInc: num(env.VITE_WHISPER_TEMPERATURE_INC, 0.2),
+  noSpeechThreshold: num(env.VITE_WHISPER_NO_SPEECH_THOLD, 0.6),
+}
+
+/** Switch to a model from models.ts, keeping the URL when it still applies. */
+export function applyPreset(settings: SpeechSettings, preset: ModelPreset): SpeechSettings {
+  const serverUrl =
+    preset.serverUrl ??
+    (settings.engine === preset.engine
+      ? settings.serverUrl
+      : preset.engine === DEFAULT_SETTINGS.engine
+        ? DEFAULT_SETTINGS.serverUrl
+        : preset.engine === 'whisper.cpp'
+          ? WHISPER_CPP_URL
+          : OPENAI_COMPATIBLE_URL)
+  return { ...settings, engine: preset.engine, model: preset.model, serverUrl }
+}
+
+/** The models.ts entry these settings match, if any. */
+export const currentPreset = (s: SpeechSettings) =>
+  MODELS.find(
+    (m) =>
+      m.engine === s.engine &&
+      m.model === s.model &&
+      (!m.serverUrl || normalizeUrl(m.serverUrl) === normalizeUrl(s.serverUrl)),
+  )
+
+const STORAGE_KEY = 'vtt.speechSettings'
+const OLD_STORAGE_KEY = 'vtt.whisperSettings'
+
+/** Defaults plus any overrides saved in this browser. */
+export function loadSettings(): SpeechSettings {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(OLD_STORAGE_KEY)
+    const saved = JSON.parse(raw ?? '{}') as Partial<SpeechSettings>
+    return { ...DEFAULT_SETTINGS, ...saved }
+  } catch {
+    return DEFAULT_SETTINGS
+  }
+}
+
+/** Save only the values that differ from the defaults. */
+export function saveSettings(settings: SpeechSettings) {
+  const overrides = Object.fromEntries(
+    Object.entries(settings).filter(
+      ([key, value]) => DEFAULT_SETTINGS[key as keyof SpeechSettings] !== value,
+    ),
+  )
+  try {
+    localStorage.removeItem(OLD_STORAGE_KEY)
+    if (Object.keys(overrides).length) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides))
+    } else {
+      localStorage.removeItem(STORAGE_KEY)
+    }
+  } catch {
+    // Storage blocked (e.g. private mode): settings last until reload.
+  }
+}
+
+export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, '')

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createLocalWhisperTranscriber, encodeWav } from './transcribers/localWhisper'
+import { createTranscriber, describeModel } from './transcribers'
+import { encodeWav } from './transcribers/wav'
 import { WHISPER_RATE } from './transcribers/types'
-import type { WhisperSettings } from './transcribers/whisperSettings'
+import type { SpeechSettings } from './transcribers/speechSettings'
 
 /*
- * Speech-to-text using Whisper Turbo on a locally hosted whisper.cpp
- * server (see transcribers/localWhisper.ts).
+ * Speech-to-text using the server and model in the settings (see
+ * transcribers/models.ts).
  *
  * The server transcribes whole clips rather than a live stream, so we
  * record the mic continuously and send one clip per phrase, cutting at
@@ -114,7 +115,7 @@ type Stage = 'idle' | 'loading' | 'listening'
 
 export function useSpeechRecognition(
   onFinal: (text: string) => void,
-  settings: WhisperSettings,
+  settings: SpeechSettings,
 ) {
   const supported =
     typeof window !== 'undefined' &&
@@ -128,7 +129,7 @@ export function useSpeechRecognition(
   const [interim, setInterim] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(0)
-  const [engine] = useState(() => createLocalWhisperTranscriber(settings))
+  const [engine] = useState(() => createTranscriber(settings))
   // Settings changes apply to the next phrase, without restarting the mic.
   useEffect(() => {
     engine.setSettings(settings)
@@ -136,21 +137,12 @@ export function useSpeechRecognition(
   const [debugClips, setDebugClips] = useState<DebugClip[]>([])
   const nextClipId = useRef(0)
   const stopAudio = useRef<(() => void) | null>(null)
-  // Progress is only shown once the user has clicked the mic, not during
-  // the background check on page load.
-  const showProgress = useRef(false)
   const onFinalRef = useRef(onFinal)
   useEffect(() => {
     onFinalRef.current = onFinal
   })
 
-  const loadModel = useCallback(
-    () =>
-      engine.load((msg) => {
-        if (showProgress.current) setInterim(msg)
-      }),
-    [engine],
-  )
+  const loadModel = useCallback(() => engine.prepare(), [engine])
 
   const transcribe = useCallback(
     async (chunks: Float32Array[], rate: number) => {
@@ -196,7 +188,6 @@ export function useSpeechRecognition(
     if (!supported) return
     setError(null)
     setStage('loading')
-    showProgress.current = true
 
     try {
       // Ask for the mic and check the speech server at the same time.
@@ -303,32 +294,33 @@ export function useSpeechRecognition(
       setError(message(err))
       setStage('idle')
       setInterim('')
-    } finally {
-      showProgress.current = false
     }
   }, [supported, loadModel, transcribe])
 
-  // Check the speech server on page load so the first click is quick.
+  // Check the server and load the model on page load, and again shortly
+  // after the model is changed, so the next phrase doesn't wait for it.
   // Errors only show once the user clicks the mic.
+  const { engine: engineId, serverUrl, model } = settings
   useEffect(() => {
-    if (supported) loadModel().catch(() => {})
-  }, [supported, loadModel])
+    if (!supported) return
+    const timer = setTimeout(() => loadModel().catch(() => {}), 800)
+    return () => clearTimeout(timer)
+  }, [supported, loadModel, engineId, serverUrl, model])
 
   // Release the mic if the component unmounts.
   useEffect(
     () => () => {
       stopAudio.current?.()
-      engine.dispose()
     },
-    [engine],
+    [],
   )
 
   const transcribing = pending > 0
   return {
     supported,
     unsupportedReason,
-    /** Which engine is in use, e.g. "Whisper Turbo (local server)". */
-    engineLabel: engine.label,
+    /** Which model is in use, e.g. "whisper.cpp: large-v3-turbo". */
+    engineLabel: describeModel(settings),
     /** True from the click until the mic is off (includes model loading). */
     listening: stage !== 'idle',
     loading: stage === 'loading',

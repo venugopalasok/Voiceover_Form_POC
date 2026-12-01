@@ -3,16 +3,18 @@ import './App.css'
 import { useSpeechRecognition } from './useSpeechRecognition'
 import {
   extractFields,
+  isFiller,
   looksLikeRequest,
   normalizeForField,
+  resolveSpelling,
   type FieldName,
 } from './voiceParser'
 import {
   loadSettings,
   saveSettings,
-  type WhisperSettings,
-} from './transcribers/whisperSettings'
-import { WhisperSettingsPanel } from './WhisperSettingsPanel'
+  type SpeechSettings,
+} from './transcribers/speechSettings'
+import { SpeechSettingsPanel } from './SpeechSettingsPanel'
 
 type PersonDetails = Record<FieldName, string>
 
@@ -69,10 +71,10 @@ function App() {
   // Mirror of `values` that updates synchronously, so several phrases
   // recognised in one go each see the fields the previous one filled.
   const valuesRef = useRef<PersonDetails>(EMPTY)
-  const [whisperSettings, setWhisperSettings] = useState<WhisperSettings>(loadSettings)
+  const [speechSettings, setSpeechSettings] = useState<SpeechSettings>(loadSettings)
 
-  const updateWhisperSettings = (next: WhisperSettings) => {
-    setWhisperSettings(next)
+  const updateSpeechSettings = (next: SpeechSettings) => {
+    setSpeechSettings(next)
     saveSettings(next)
   }
 
@@ -126,6 +128,9 @@ function App() {
       return
     }
 
+    // "So.", "Um, okay", "Yeah": the speaker thinking out loud, not a value.
+    if (isFiller(text)) return
+
     if (looksLikeRequest(text)) {
       setLastHeard(
         `Heard "${text}", but not which field. Try "change my first name to Alex".`,
@@ -143,7 +148,8 @@ function App() {
 
     // A whole sentence with no field named is small talk, not a value,
     // e.g. "Hi, how are you?" shouldn't become someone's first name.
-    const words = text.trim().split(/\s+/).length
+    // Count spelled letters as one word: "V, E, N, U" is a name, not chatter.
+    const words = resolveSpelling(text).trim().split(/\s+/).length
     const maxWords =
       target === 'firstName' || target === 'lastName'
         ? 3
@@ -162,7 +168,7 @@ function App() {
     if (summary) setLastHeard(summary)
   }
 
-  const speech = useSpeechRecognition(handleTranscript, whisperSettings)
+  const speech = useSpeechRecognition(handleTranscript, speechSettings)
   const listening = speech.listening
 
   const toggleListening = () => {
@@ -250,7 +256,8 @@ function App() {
             listening && (
               <p className="hint">
                 Listening{speech.engineLabel && ` (${speech.engineLabel})`}…
-                say e.g. "first name Alex", "email alex at example dot com".
+                say e.g. "first name Alex", "email alex at example dot com", or spell
+                a name: "last name Ashok, A-S-H-O-K".
               </p>
             )
           )}
@@ -312,9 +319,9 @@ function App() {
       )}
 
       {speech.debug && (
-        <WhisperSettingsPanel
-          settings={whisperSettings}
-          onChange={updateWhisperSettings}
+        <SpeechSettingsPanel
+          settings={speechSettings}
+          onChange={updateSpeechSettings}
         />
       )}
 
@@ -322,7 +329,7 @@ function App() {
         <section className="debug">
           <h2>Voice debug</h2>
           <p className="hint">
-            Each clip sent to Whisper, newest first. Play one back to hear
+            Each clip sent to the speech server, newest first. Play one back to hear
             exactly what the server got.
           </p>
           {speech.debugClips.length === 0 && (
