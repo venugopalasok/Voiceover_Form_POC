@@ -28,6 +28,24 @@ API keys for cloud servers are entered in the `?debug` panel only. Don't put
 them in `.env.local` or repository variables, because those are built into
 the public site.
 
+## Speaking Malayalam (or another language)
+
+With **Translate to English** on, speech in other languages comes out as
+English text, which the form can then use. It needs whisper.cpp running
+`large-v3`: Turbo was trained without translation and returns garbage.
+In `.env.local`:
+
+```sh
+VITE_SPEECH_MODEL=large-v3
+VITE_WHISPER_TRANSLATE=true
+VITE_WHISPER_TEMPERATURE_INC=0
+```
+
+The app switches the server to `ggml-large-v3.bin` itself; the file must be
+in the folder `whisper-server` was started from. Large-v3 takes about 7s
+per phrase, against 2–3s for Turbo. Translation keeps the meaning of some
+sentences but not all, so check what it fills in.
+
 To support another kind of server, add a file next to
 `src/transcribers/openaiCompatible.ts`, add its id to `EngineId` in
 `models.ts`, and register it in `src/transcribers/index.ts`.

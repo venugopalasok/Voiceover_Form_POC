@@ -32,6 +32,12 @@ export type SpeechSettings = {
   temperatureInc: number
   /** whisper.cpp: above this no-speech probability, a clip is silence. */
   noSpeechThreshold: number
+  /**
+   * whisper.cpp: translate speech in other languages (e.g. Malayalam) into
+   * English text, instead of writing it down in its own language. Needs a
+   * model trained to translate, like large-v3; Turbo isn't.
+   */
+  translate: boolean
 }
 
 const env = import.meta.env
@@ -71,6 +77,7 @@ export const DEFAULT_SETTINGS: SpeechSettings = {
   temperature: num(env.VITE_WHISPER_TEMPERATURE, 0),
   temperatureInc: num(env.VITE_WHISPER_TEMPERATURE_INC, 0.2),
   noSpeechThreshold: num(env.VITE_WHISPER_NO_SPEECH_THOLD, 0.6),
+  translate: env.VITE_WHISPER_TRANSLATE === 'true',
 }
 
 /** Switch to a model from models.ts, keeping the URL when it still applies. */

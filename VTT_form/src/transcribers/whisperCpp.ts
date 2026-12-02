@@ -64,8 +64,11 @@ export const whisperCpp: SpeechEngine = {
     form.append('no_speech_thold', String(s.noSpeechThreshold))
     form.append('response_format', 'json')
     // Multilingual models can mistake short clips for another language
-    // unless we name it.
-    form.append('language', s.language.trim() || 'auto')
+    // unless we name it. When translating, the language must be detected:
+    // telling Whisper the speech is English would skip the translation.
+    const language = s.language.trim() || 'auto'
+    form.append('language', s.translate && language === 'en' ? 'auto' : language)
+    if (s.translate) form.append('translate', 'true')
     if (s.prompt.trim()) form.append('prompt', s.prompt.trim())
 
     const res = await request(`${url}/inference`, { method: 'POST', body: form }, REQUEST_TIMEOUT_MS, url)

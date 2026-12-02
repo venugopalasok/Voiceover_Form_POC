@@ -154,6 +154,24 @@ export function SpeechSettingsPanel({ settings, onChange }: Props) {
           <span className="hint">e.g. en. Leave empty to auto-detect.</span>
         </div>
 
+        {whisperCpp && (
+          <div className="field">
+            <label htmlFor="ss-translate">
+              <input
+                id="ss-translate"
+                type="checkbox"
+                checked={settings.translate}
+                onChange={(e) => set('translate', e.target.checked)}
+              />{' '}
+              Translate to English
+            </label>
+            <span className="hint">
+              Speech in other languages, like Malayalam, comes out in English.
+              Needs large-v3; Turbo can't translate.
+            </span>
+          </div>
+        )}
+
         {NUMBER_FIELDS.filter((f) => whisperCpp || !f.whisperCppOnly).map((f) => (
           <div className="field" key={f.key}>
             <label htmlFor={`ss-${f.key}`}>{f.label}</label>
