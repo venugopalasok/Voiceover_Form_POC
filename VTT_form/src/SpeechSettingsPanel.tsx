@@ -33,10 +33,13 @@ const ENGINE_LABELS: Record<EngineId, string> = {
 type Props = {
   settings: SpeechSettings
   onChange: (settings: SpeechSettings) => void
+  /** Save each phrase to eval/clips (dev server only). */
+  saveClips: boolean
+  onSaveClipsChange: (on: boolean) => void
 }
 
 /** Live editor for the speech model and its settings. Changes apply to the next phrase. */
-export function SpeechSettingsPanel({ settings, onChange }: Props) {
+export function SpeechSettingsPanel({ settings, onChange, saveClips, onSaveClipsChange }: Props) {
   const set = <K extends keyof SpeechSettings>(key: K, value: SpeechSettings[K]) =>
     onChange({ ...settings, [key]: value })
 
@@ -204,6 +207,24 @@ export function SpeechSettingsPanel({ settings, onChange }: Props) {
             to be spelled the same way in transcripts.
           </span>
         </div>
+      </div>
+
+      <div className="field full">
+        <label htmlFor="ss-save-clips">
+          <input
+            id="ss-save-clips"
+            type="checkbox"
+            checked={saveClips}
+            disabled={!import.meta.env.DEV}
+            onChange={(e) => onSaveClipsChange(e.target.checked)}
+          />{' '}
+          Save clips for testing
+        </label>
+        <span className="hint">
+          {import.meta.env.DEV
+            ? 'Saves each phrase and its transcript to eval/clips, to label and score with npm run eval. Use made-up details: the files hold your voice.'
+            : 'Only available when running npm run dev.'}
+        </span>
       </div>
 
       <div className="actions">

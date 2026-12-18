@@ -1,0 +1,8 @@
+[
+  { "name": "app", "settings": {} },
+  { "name": "turbo-en", "model": "large-v3-turbo", "settings": { "language": "en", "translate": false } },
+  { "name": "large-v3-en", "model": "large-v3", "settings": { "language": "en", "translate": false } },
+  { "name": "large-v3-auto", "model": "large-v3", "settings": { "language": "auto", "translate": false } },
+  { "name": "large-v3-translate", "model": "large-v3", "settings": { "language": "auto", "translate": true, "temperatureInc": 0 } },
+  { "name": "large-v3-translate-no-prompt", "model": "large-v3", "settings": { "language": "auto", "translate": true, "temperatureInc": 0, "prompt": "" } }
+]

@@ -1,49 +1,15 @@
 import { useEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
 import './App.css'
 import { useSpeechRecognition } from './useSpeechRecognition'
-import {
-  extractFields,
-  isFiller,
-  looksLikeRequest,
-  normalizeForField,
-  resolveSpelling,
-  type FieldName,
-} from './voiceParser'
+import type { FieldName } from './voiceParser'
+import { routeTranscript } from './routeTranscript'
+import { EMPTY, FIELDS, type PersonDetails } from './fields'
 import {
   loadSettings,
   saveSettings,
   type SpeechSettings,
 } from './transcribers/speechSettings'
 import { SpeechSettingsPanel } from './SpeechSettingsPanel'
-
-type PersonDetails = Record<FieldName, string>
-
-type FieldConfig = {
-  name: FieldName
-  label: string
-  type: 'text' | 'email' | 'tel' | 'date' | 'textarea'
-  required?: boolean
-  autoComplete?: string
-}
-
-// Single source of truth for the form fields.
-const FIELDS: FieldConfig[] = [
-  { name: 'firstName', label: 'First name', type: 'text', required: true, autoComplete: 'given-name' },
-  { name: 'lastName', label: 'Last name', type: 'text', required: true, autoComplete: 'family-name' },
-  { name: 'email', label: 'Email', type: 'email', required: true, autoComplete: 'email' },
-  { name: 'phone', label: 'Phone', type: 'tel', autoComplete: 'tel' },
-  { name: 'dateOfBirth', label: 'Date of birth', type: 'date', autoComplete: 'bday' },
-  { name: 'address', label: 'Address', type: 'textarea', autoComplete: 'street-address' },
-]
-
-const EMPTY: PersonDetails = {
-  firstName: '',
-  lastName: '',
-  email: '',
-  phone: '',
-  dateOfBirth: '',
-  address: '',
-}
 
 function validate(values: PersonDetails): Partial<Record<FieldName, string>> {
   const errors: Partial<Record<FieldName, string>> = {}
@@ -85,90 +51,32 @@ function App() {
     setErrors((prev) => ({ ...prev, [name]: undefined }))
   }
 
-  const labelOf = (name: FieldName) =>
-    FIELDS.find((f) => f.name === name)!.label
-
-  /** Clean up a spoken value and put it in the field. Returns a summary, or null on failure. */
-  const applyValue = (field: FieldName, spoken: string, append = false) => {
-    const value = normalizeForField(field, spoken)
-    if (value === null) {
-      setErrors((prev) => ({
-        ...prev,
-        [field]: `Couldn't understand "${spoken}" as a date. Try "12 March 1990".`,
-      }))
-      return null
-    }
-    const current = valuesRef.current[field]
-    const next = append && current ? `${current} ${value}` : value
-    setField(field, next)
-    return `${labelOf(field)}: ${next}`
-  }
-
-  /**
-   * Route one finished phrase to fields:
-   * 1. Every field named anywhere in it ("Hi, my name is Venu Gopal and
-   *    my email is ...") gets its value.
-   * 2. Otherwise a short phrase goes to the field the cursor is in, or
-   *    the first empty field.
-   */
+  /** Apply one finished phrase to the form (see routeTranscript.ts). */
   const handleTranscript = (text: string) => {
-    const mentions = extractFields(text)
-
-    if (mentions.length > 0) {
-      const missing = mentions.filter((m) => !m.spoken.trim())
-      if (missing.length === mentions.length) {
-        setLastHeard(`What should ${labelOf(missing[0].field)} be?`)
-        return
-      }
-      const filled = mentions
-        .filter((m) => m.spoken.trim())
-        .map((m) => applyValue(m.field, m.spoken))
-        .filter(Boolean)
-      if (filled.length) setLastHeard(filled.join(' · '))
-      return
+    const { values: next, changed, errors: found, message } = routeTranscript(
+      text,
+      valuesRef.current,
+      activeField,
+    )
+    if (changed.length) {
+      valuesRef.current = next
+      setValues(next)
     }
-
-    // "So.", "Um, okay", "Yeah": the speaker thinking out loud, not a value.
-    if (isFiller(text)) return
-
-    if (looksLikeRequest(text)) {
-      setLastHeard(
-        `Heard "${text}", but not which field. Try "change my first name to Alex".`,
-      )
-      return
-    }
-
-    const current = valuesRef.current
-    const target =
-      activeField ?? FIELDS.find((f) => !current[f.name].trim())?.name
-    if (!target) {
-      setLastHeard(`Heard "${text}", but every field is already filled.`)
-      return
-    }
-
-    // A whole sentence with no field named is small talk, not a value,
-    // e.g. "Hi, how are you?" shouldn't become someone's first name.
-    // Count spelled letters as one word: "V, E, N, U" is a name, not chatter.
-    const words = resolveSpelling(text).trim().split(/\s+/).length
-    const maxWords =
-      target === 'firstName' || target === 'lastName'
-        ? 3
-        : target === 'address'
-          ? Infinity
-          : 12
-    if (words > maxWords) {
-      setLastHeard(
-        `Heard "${text}", but not which field it's for. Try "my name is…" or click into a field first.`,
-      )
-      return
-    }
-
-    // Dictating into the address you're editing adds to it.
-    const summary = applyValue(target, text, target === 'address' && activeField === 'address')
-    if (summary) setLastHeard(summary)
+    setErrors((prev) => {
+      const merged = { ...prev, ...found }
+      for (const field of changed) merged[field] = undefined
+      return merged
+    })
+    if (message !== null) setLastHeard(message)
   }
 
-  const speech = useSpeechRecognition(handleTranscript, speechSettings)
+  // ?debug only: save each phrase's audio to eval/clips for scripts/eval.ts.
+  const [saveClips, setSaveClips] = useState(false)
+  const speech = useSpeechRecognition(handleTranscript, speechSettings, {
+    saveClips,
+    // The form as it was before the phrase, saved with the clip.
+    getContext: () => ({ activeField, values: valuesRef.current }),
+  })
   const listening = speech.listening
   const { start: startListening, supported: micSupported } = speech
 
@@ -335,6 +243,8 @@ function App() {
         <SpeechSettingsPanel
           settings={speechSettings}
           onChange={updateSpeechSettings}
+          saveClips={saveClips}
+          onSaveClipsChange={setSaveClips}
         />
       )}
 

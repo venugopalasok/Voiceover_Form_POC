@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Speech test clips and eval results (they hold voices and personal details)
+eval/clips
+eval/results

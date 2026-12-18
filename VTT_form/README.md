@@ -46,6 +46,14 @@ in the folder `whisper-server` was started from. Large-v3 takes about 7s
 per phrase, against 2–3s for Turbo. Translation keeps the meaning of some
 sentences but not all, so check what it fills in.
 
+## Improving accuracy
+
+Before changing a model, prompt or setting, measure it: record labelled
+phrases from the app and score settings against them with `npm run eval`.
+See [`eval/README.md`](eval/README.md).
+
+## Adding a kind of server
+
 To support another kind of server, add a file next to
 `src/transcribers/openaiCompatible.ts`, add its id to `EngineId` in
 `models.ts`, and register it in `src/transcribers/index.ts`.

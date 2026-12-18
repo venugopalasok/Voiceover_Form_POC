@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createTranscriber, describeModel } from './transcribers'
+import { createTranscriber, describeModel, isNoise } from './transcribers'
 import { encodeWav } from './transcribers/wav'
 import { WHISPER_RATE } from './transcribers/types'
 import type { SpeechSettings } from './transcribers/speechSettings'
+import type { FieldName } from './voiceParser'
+import type { PersonDetails } from './fields'
 
 /*
  * Speech-to-text using the server and model in the settings (see
@@ -97,12 +99,6 @@ async function to16k(samples: Float32Array, fromRate: number) {
   return (await ctx.startRendering()).getChannelData(0)
 }
 
-// What Whisper sometimes "hears" in silence or noise.
-const isNoise = (text: string) =>
-  !text ||
-  /^[[(].*[\])]$/.test(text) || // [BLANK_AUDIO], (music), ...
-  /^(you|thank you\.?|thanks for watching!?|\.+|no speech( detected)?\.?)$/i.test(text)
-
 const MIC_ERRORS: Record<string, string> = {
   NotAllowedError: 'Microphone access was blocked. Allow it in your browser settings.',
   NotFoundError: 'No microphone was found.',
@@ -111,11 +107,57 @@ const MIC_ERRORS: Record<string, string> = {
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
+/** What the form looked like when a phrase was spoken. */
+export type ClipContext = { activeField: FieldName | null; values: PersonDetails }
+
+export type SpeechOptions = {
+  /**
+   * ?debug only: send each phrase's audio to the dev server, which saves
+   * it in eval/clips for scripts/eval.ts (see vite.config.ts).
+   */
+  saveClips?: boolean
+  getContext?: () => ClipContext
+}
+
+const asDataUrl = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as string)
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+
+/** Save one phrase as a test clip. Only the dev server has this endpoint. */
+async function saveClip(
+  wav: Blob,
+  transcript: string,
+  ignored: boolean,
+  settings: SpeechSettings,
+  context: ClipContext | undefined,
+) {
+  // Never write an API key into a file (JSON leaves out undefined).
+  const safeSettings = { ...settings, apiKey: undefined }
+  const res = await fetch('/__eval/clip', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      wav: await asDataUrl(wav),
+      transcript,
+      ignored,
+      settings: safeSettings,
+      activeField: context?.activeField ?? null,
+      valuesBefore: context?.values ?? null,
+    }),
+  })
+  if (!res.ok) throw new Error(`the dev server replied ${res.status}. Is this \`npm run dev\`?`)
+}
+
 type Stage = 'idle' | 'loading' | 'listening'
 
 export function useSpeechRecognition(
   onFinal: (text: string) => void,
   settings: SpeechSettings,
+  options: SpeechOptions = {},
 ) {
   const supported =
     typeof window !== 'undefined' &&
@@ -146,8 +188,12 @@ export function useSpeechRecognition(
   // or the model checks it, and gives up if the mic was turned off meanwhile.
   const session = useRef(0)
   const onFinalRef = useRef(onFinal)
+  const optionsRef = useRef(options)
+  const settingsRef = useRef(settings)
   useEffect(() => {
     onFinalRef.current = onFinal
+    optionsRef.current = options
+    settingsRef.current = settings
   })
 
   const loadModel = useCallback(() => engine.prepare(), [engine])
@@ -157,8 +203,17 @@ export function useSpeechRecognition(
       setPending((n) => n + 1)
       try {
         const audio = await to16k(concat(chunks), rate)
+        // Settings as they are when the phrase is sent, saved with the clip.
+        const sentWith = settingsRef.current
         const text = (await engine.transcribe(audio)).trim()
         const ignored = isNoise(text)
+        const { saveClips, getContext } = optionsRef.current
+        // DEV is false in production builds, which drops this code entirely.
+        if (import.meta.env.DEV && DEBUG && saveClips) {
+          saveClip(encodeWav(audio), text, ignored, sentWith, getContext?.()).catch((err) =>
+            setError(`Couldn't save the test clip: ${message(err)}`),
+          )
+        }
         if (DEBUG) {
           const clip: DebugClip = {
             id: nextClipId.current++,

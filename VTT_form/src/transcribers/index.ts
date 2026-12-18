@@ -10,6 +10,12 @@ const ENGINES: Record<EngineId, SpeechEngine> = {
   openai: openaiCompatible,
 }
 
+/** What Whisper sometimes "hears" in silence or noise. Such phrases are dropped. */
+export const isNoise = (text: string) =>
+  !text ||
+  /^[[(].*[\])]$/.test(text) || // [BLANK_AUDIO], (music), ...
+  /^(you|thank you\.?|thanks for watching!?|\.+|no speech( detected)?\.?)$/i.test(text)
+
 /** Short name for the status line, e.g. "whisper.cpp: large-v3-turbo". */
 export function describeModel(s: SpeechSettings): string {
   const preset = currentPreset(s)
