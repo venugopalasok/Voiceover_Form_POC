@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { startSpeechServers, type SpeechServers } from './scripts/speechServers.ts'
 
 const MAX_BODY_BYTES = 20 * 1024 * 1024
 
@@ -63,7 +64,33 @@ function saveEvalClips(): Plugin {
   }
 }
 
+/**
+ * Dev server only: start whisper.cpp and Speaches with `npm run dev`, and
+ * stop them when it exits (see scripts/speechServers.ts).
+ * SPEECH_SERVERS=off npm run dev skips this.
+ */
+function speechServers(): Plugin {
+  return {
+    name: 'speech-servers',
+    apply: 'serve',
+    configureServer(server) {
+      // Vite reloads this file when the config changes; keep the servers
+      // from the first load rather than restarting them.
+      const g = globalThis as { speechServers?: SpeechServers }
+      const env = { ...loadEnv(server.config.mode, server.config.root, 'VITE_'), ...process.env }
+      g.speechServers ??= startSpeechServers(server.config.root, env, (message) =>
+        server.config.logger.info(message, { timestamp: true }),
+      )
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), saveEvalClips()],
+  plugins: [react(), saveEvalClips(), speechServers()],
+  server: {
+    // Speech server installs and logs (thousands of files), and saved test
+    // clips: nothing the app imports, so don't watch them.
+    watch: { ignored: ['**/.speech/**', '**/eval/**'] },
+  },
 })

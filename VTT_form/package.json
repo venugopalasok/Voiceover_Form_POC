@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "speech": "tsx scripts/speech.ts",
+    "speech:setup": "sh scripts/speech-setup.sh",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",

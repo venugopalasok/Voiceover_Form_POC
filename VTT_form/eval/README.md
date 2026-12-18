@@ -15,7 +15,7 @@ personal details. Record with made-up details.
 
 ## 1. Record clips
 
-1. Start whisper-server and `npm run dev`, then open the app with `?debug`.
+1. Run `npm run dev` (it starts the speech servers too), then open the app with `?debug`.
 2. In **Model settings**, tick **Save clips for testing**.
 3. Fill in the form by voice the way a real user would. Each phrase is saved
    as `eval/clips/<id>.wav` plus `<id>.json`, with the transcript, the

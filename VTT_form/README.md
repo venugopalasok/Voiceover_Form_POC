@@ -4,6 +4,27 @@ A details form you can fill in by speaking. Speech is transcribed by a
 speech-to-text server (by default whisper.cpp on this computer) and the
 app picks out the fields.
 
+## Running it
+
+```sh
+npm install
+npm run speech:setup   # once: installs whisper.cpp and Speaches (macOS, Homebrew)
+npm run dev            # starts the app and the speech servers
+```
+
+`npm run dev` starts these servers and stops them when it exits:
+
+| Server | Address | Runs as |
+|---|---|---|
+| whisper.cpp | `http://127.0.0.1:8080` | Homebrew's `whisper-server`, natively so it uses the Mac's GPU. Started in the folder with the `ggml-*.bin` models (your home folder, or `WHISPER_MODELS_DIR`) on the app's default model |
+| Speaches | `http://127.0.0.1:8000` | From `.speech/speaches`. Downloads `Systran/faster-whisper-large-v3` (~3 GB) the first time |
+
+- A server that's already running is used as is, not started again.
+- Logs are in `.speech/logs/`.
+- `npm run speech` starts just the servers, e.g. for `npm run eval`.
+- `SPEECH_SERVERS=whisper npm run dev` starts only whisper.cpp, and
+  `SPEECH_SERVERS=off` starts none.
+
 ## Changing the speech model
 
 The models to choose from are listed in
