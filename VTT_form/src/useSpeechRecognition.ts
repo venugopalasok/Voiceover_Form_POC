@@ -142,6 +142,9 @@ export function useSpeechRecognition(
   const nextClipId = useRef(0)
   const stopAudio = useRef<(() => void) | null>(null)
   const starting = useRef(false)
+  // Goes up on every start and stop. A start() still waiting for the mic
+  // or the model checks it, and gives up if the mic was turned off meanwhile.
+  const session = useRef(0)
   const onFinalRef = useRef(onFinal)
   useEffect(() => {
     onFinalRef.current = onFinal
@@ -172,6 +175,8 @@ export function useSpeechRecognition(
             return next.slice(0, MAX_DEBUG_CLIPS)
           })
         }
+        // The server answered, so an earlier failure no longer applies.
+        setError(null)
         if (!ignored) onFinalRef.current(text)
       } catch (err) {
         setError(`Transcription failed: ${message(err)}`)
@@ -183,6 +188,10 @@ export function useSpeechRecognition(
   )
 
   const stop = useCallback(() => {
+    // Cancels a start() that's still loading, and lets the mic be
+    // turned on again straight away.
+    session.current++
+    starting.current = false
     stopAudio.current?.()
     stopAudio.current = null
     setStage('idle')
@@ -194,12 +203,27 @@ export function useSpeechRecognition(
     // Already on or starting (e.g. hands-free mode started it).
     if (!supported || stopAudio.current || starting.current) return
     starting.current = true
+    const id = ++session.current
+    const cancelled = () => session.current !== id
     setError(null)
     setStage('loading')
 
+    // Everything opened so far, released if starting fails or is cancelled.
+    let openStream: MediaStream | null = null
+    let openCtx: AudioContext | null = null
+    let removeGestureListeners = () => {}
+    const release = () => {
+      removeGestureListeners()
+      setNeedsGesture(false)
+      openStream?.getTracks().forEach((t) => t.stop())
+      void openCtx?.close()
+    }
+
     try {
       // Ask for the mic and check the speech server at the same time.
-      const [stream] = await Promise.all([
+      // Wait for both, so a mic granted after the server check failed
+      // is still released.
+      const [mic, server] = await Promise.allSettled([
         navigator.mediaDevices
           .getUserMedia({
             audio: {
@@ -218,14 +242,20 @@ export function useSpeechRecognition(
           }),
         loadModel(),
       ])
+      if (mic.status === 'fulfilled') openStream = mic.value
+      if (mic.status === 'rejected') throw mic.reason
+      if (server.status === 'rejected') throw server.reason
+      const stream = mic.value
+      if (cancelled()) return release()
 
       const ctx = new AudioContext()
+      openCtx = ctx
       // Browsers may keep audio paused until the user clicks or types on
       // the page, e.g. when hands-free mode starts the mic on page load.
       // Wait for that, rather than listening to silence.
-      let removeGestureListeners = () => {}
       if (ctx.state === 'suspended') {
         await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 300))])
+        if (cancelled()) return release()
       }
       if (ctx.state === 'suspended') {
         setNeedsGesture(true)
@@ -243,8 +273,12 @@ export function useSpeechRecognition(
       const url = URL.createObjectURL(
         new Blob([RECORDER_WORKLET], { type: 'application/javascript' }),
       )
-      await ctx.audioWorklet.addModule(url)
-      URL.revokeObjectURL(url)
+      try {
+        await ctx.audioWorklet.addModule(url)
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+      if (cancelled()) return release()
 
       const source = ctx.createMediaStreamSource(stream)
       const node = new AudioWorkletNode(ctx, 'recorder')
@@ -311,23 +345,25 @@ export function useSpeechRecognition(
       stopAudio.current = () => {
         // Send whatever was being said when the mic was turned off.
         if (phrase.length) flush()
-        removeGestureListeners()
-        setNeedsGesture(false)
         node.port.onmessage = null
         source.disconnect()
         node.disconnect()
-        stream.getTracks().forEach((t) => t.stop())
-        void ctx.close()
+        release()
       }
 
       setStage('listening')
       setInterim('')
     } catch (err) {
-      setError(message(err))
-      setStage('idle')
-      setInterim('')
+      release()
+      // A cancelled start's error is stale: the mic was turned off anyway.
+      if (!cancelled()) {
+        setError(message(err))
+        setStage('idle')
+        setInterim('')
+      }
     } finally {
-      starting.current = false
+      // A stop() meanwhile has already reset this for the next start().
+      if (!cancelled()) starting.current = false
     }
   }, [supported, loadModel, transcribe])
 
@@ -341,10 +377,15 @@ export function useSpeechRecognition(
     return () => clearTimeout(timer)
   }, [supported, loadModel, engineId, serverUrl, model])
 
-  // Release the mic if the component unmounts.
+  // Release the mic if the component unmounts, including one still starting.
+  // (React's StrictMode unmounts and remounts once in development; resetting
+  // `starting` lets the remount's start() run.)
   useEffect(
     () => () => {
+      session.current++
+      starting.current = false
       stopAudio.current?.()
+      stopAudio.current = null
     },
     [],
   )
