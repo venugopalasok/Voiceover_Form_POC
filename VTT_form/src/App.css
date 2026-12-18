@@ -51,11 +51,16 @@
   outline-offset: 2px;
 }
 
-.mic-button.listening {
+/* Waiting for speech: plain. Hearing you: red and pulsing. Paused: dimmed, with a slash. */
+.mic-button.speaking {
   background: #c0392b;
   border-color: #c0392b;
   color: #fff;
-  animation: mic-pulse 1.4s ease-out infinite;
+  animation: mic-pulse 1s ease-out infinite;
+}
+
+.mic-button.paused {
+  opacity: 0.55;
 }
 
 @keyframes mic-pulse {
@@ -68,7 +73,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mic-button.listening {
+  .mic-button.speaking {
     animation: none;
   }
 }

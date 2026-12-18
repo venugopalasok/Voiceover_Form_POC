@@ -127,6 +127,10 @@ export function useSpeechRecognition(
 
   const [stage, setStage] = useState<Stage>('idle')
   const [interim, setInterim] = useState('')
+  // True while a phrase is being recorded (someone is talking).
+  const [speaking, setSpeaking] = useState(false)
+  // True when the browser won't start audio until the page is clicked.
+  const [needsGesture, setNeedsGesture] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(0)
   const [engine] = useState(() => createTranscriber(settings))
@@ -137,6 +141,7 @@ export function useSpeechRecognition(
   const [debugClips, setDebugClips] = useState<DebugClip[]>([])
   const nextClipId = useRef(0)
   const stopAudio = useRef<(() => void) | null>(null)
+  const starting = useRef(false)
   const onFinalRef = useRef(onFinal)
   useEffect(() => {
     onFinalRef.current = onFinal
@@ -182,10 +187,13 @@ export function useSpeechRecognition(
     stopAudio.current = null
     setStage('idle')
     setInterim('')
+    setSpeaking(false)
   }, [])
 
   const start = useCallback(async () => {
-    if (!supported) return
+    // Already on or starting (e.g. hands-free mode started it).
+    if (!supported || stopAudio.current || starting.current) return
+    starting.current = true
     setError(null)
     setStage('loading')
 
@@ -212,6 +220,26 @@ export function useSpeechRecognition(
       ])
 
       const ctx = new AudioContext()
+      // Browsers may keep audio paused until the user clicks or types on
+      // the page, e.g. when hands-free mode starts the mic on page load.
+      // Wait for that, rather than listening to silence.
+      let removeGestureListeners = () => {}
+      if (ctx.state === 'suspended') {
+        await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 300))])
+      }
+      if (ctx.state === 'suspended') {
+        setNeedsGesture(true)
+        const resume = () => {
+          void ctx.resume().then(() => setNeedsGesture(false))
+          removeGestureListeners()
+        }
+        window.addEventListener('pointerdown', resume)
+        window.addEventListener('keydown', resume)
+        removeGestureListeners = () => {
+          window.removeEventListener('pointerdown', resume)
+          window.removeEventListener('keydown', resume)
+        }
+      }
       const url = URL.createObjectURL(
         new Blob([RECORDER_WORKLET], { type: 'application/javascript' }),
       )
@@ -237,6 +265,7 @@ export function useSpeechRecognition(
         if (speechMs >= MIN_SPEECH_MS) void transcribe(phrase, rate)
         phrase = []
         speechMs = silenceMs = phraseMs = 0
+        setSpeaking(false)
       }
 
       node.port.onmessage = (e: MessageEvent<Float32Array>) => {
@@ -260,6 +289,7 @@ export function useSpeechRecognition(
           }
           phrase = preRoll
           preRoll = []
+          setSpeaking(true)
           setInterim('Hearing you…')
         }
 
@@ -281,6 +311,8 @@ export function useSpeechRecognition(
       stopAudio.current = () => {
         // Send whatever was being said when the mic was turned off.
         if (phrase.length) flush()
+        removeGestureListeners()
+        setNeedsGesture(false)
         node.port.onmessage = null
         source.disconnect()
         node.disconnect()
@@ -294,6 +326,8 @@ export function useSpeechRecognition(
       setError(message(err))
       setStage('idle')
       setInterim('')
+    } finally {
+      starting.current = false
     }
   }, [supported, loadModel, transcribe])
 
@@ -324,6 +358,10 @@ export function useSpeechRecognition(
     /** True from the click until the mic is off (includes model loading). */
     listening: stage !== 'idle',
     loading: stage === 'loading',
+    /** True while someone is talking and a phrase is being recorded. */
+    speaking,
+    /** The browser is waiting for a click or key press before audio can start. */
+    needsGesture,
     interim: interim || (transcribing ? 'Transcribing…' : ''),
     error,
     start,

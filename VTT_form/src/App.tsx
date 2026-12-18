@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
 import './App.css'
 import { useSpeechRecognition } from './useSpeechRecognition'
 import {
@@ -170,7 +170,15 @@ function App() {
 
   const speech = useSpeechRecognition(handleTranscript, speechSettings)
   const listening = speech.listening
+  const { start: startListening, supported: micSupported } = speech
 
+  // Listen from page load. Phrases are picked up whenever you talk; the
+  // mic button lights up only while you're speaking.
+  useEffect(() => {
+    if (micSupported) void startListening()
+  }, [micSupported, startListening])
+
+  // The mic button pauses and resumes listening.
   const toggleListening = () => {
     if (listening) {
       speech.stop()
@@ -179,6 +187,7 @@ function App() {
       void speech.start()
     }
   }
+  const micLabel = listening ? 'Pause voice input' : 'Resume voice input'
 
   const handleChange = (
     e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
@@ -209,20 +218,14 @@ function App() {
           <h1>Your details</h1>
           <button
             type="button"
-            className={`mic-button ${listening ? 'listening' : ''}`}
+            className={`mic-button ${listening ? '' : 'paused'} ${speech.speaking ? 'speaking' : ''}`}
             onClick={toggleListening}
             // Keep focus in the field you were typing in, so dictation goes there.
             onMouseDown={(e) => e.preventDefault()}
             disabled={!speech.supported}
-            aria-pressed={listening}
-            aria-label={listening ? 'Stop voice input' : 'Start voice input'}
-            title={
-              speech.supported
-                ? listening
-                  ? 'Stop voice input'
-                  : 'Start voice input'
-                : (speech.unsupportedReason ?? undefined)
-            }
+            aria-pressed={!listening}
+            aria-label={micLabel}
+            title={speech.supported ? micLabel : (speech.unsupportedReason ?? undefined)}
           >
             <svg
               viewBox="0 0 24 24"
@@ -239,6 +242,7 @@ function App() {
               <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
               <line x1="12" y1="18" x2="12" y2="22" />
               <line x1="8" y1="22" x2="16" y2="22" />
+              {!listening && <line x1="3" y1="3" x2="21" y2="21" />}
             </svg>
           </button>
         </div>
@@ -248,6 +252,12 @@ function App() {
             <p className="hint">{speech.unsupportedReason}</p>
           )}
           {speech.error && <p className="error">{speech.error}</p>}
+          {speech.needsGesture && (
+            <p className="hint">
+              Your browser needs a click first: click anywhere on the page to
+              start listening.
+            </p>
+          )}
           {speech.interim ? (
             <p className="hint">{speech.interim}</p>
           ) : speech.loading ? (
@@ -255,11 +265,14 @@ function App() {
           ) : (
             listening && (
               <p className="hint">
-                Listening{speech.engineLabel && ` (${speech.engineLabel})`}…
-                say e.g. "first name Alex", "email alex at example dot com", or spell
+                Listening{speech.engineLabel && ` (${speech.engineLabel})`}… just
+                start talking. Say e.g. "first name Alex", "email alex at example dot com", or spell
                 a name: "last name Ashok, A-S-H-O-K".
               </p>
             )
+          )}
+          {speech.supported && !listening && !speech.error && (
+            <p className="hint">Voice input is paused. Click the mic to resume.</p>
           )}
           {lastHeard && <p className="heard">{lastHeard}</p>}
         </div>
