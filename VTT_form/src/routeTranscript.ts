@@ -17,6 +17,8 @@ export type RouteResult = {
   errors: Partial<Record<FieldName, string>>
   /** What to show as "last heard", or null to leave it as it was. */
   message: string | null
+  /** The phrase had words but the rules couldn't tell which field they're for. */
+  unrouted: boolean
 }
 
 /**
@@ -36,7 +38,13 @@ export function routeTranscript(
   const values = { ...current }
   const changed: FieldName[] = []
   const errors: Partial<Record<FieldName, string>> = {}
-  const result = (message: string | null): RouteResult => ({ values, changed, errors, message })
+  const result = (message: string | null, unrouted = false): RouteResult => ({
+    values,
+    changed,
+    errors,
+    message,
+    unrouted,
+  })
 
   /** Clean up a spoken value and put it in the field. Returns a summary, or null on failure. */
   const applyValue = (field: FieldName, spoken: string, append = false) => {
@@ -68,7 +76,7 @@ export function routeTranscript(
   if (isFiller(text)) return result(null)
 
   if (looksLikeRequest(text)) {
-    return result(`Heard "${text}", but not which field. Try "change my first name to Alex".`)
+    return result(`Heard "${text}", but not which field. Try "change my first name to Alex".`, true)
   }
 
   const target = activeField ?? FIELDS.find((f) => !values[f.name].trim())?.name
@@ -85,6 +93,7 @@ export function routeTranscript(
   if (words > maxWords) {
     return result(
       `Heard "${text}", but not which field it's for. Try "my name is…" or click into a field first.`,
+      true,
     )
   }
 

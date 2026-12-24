@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS,
   applyPreset,
   currentPreset,
+  type CorrectionMode,
   type SpeechSettings,
 } from './transcribers/speechSettings'
 
@@ -207,6 +208,47 @@ export function SpeechSettingsPanel({ settings, onChange, saveClips, onSaveClips
             to be spelled the same way in transcripts.
           </span>
         </div>
+
+        <div className="field">
+          <label htmlFor="ss-correction">Text correction</label>
+          <select
+            id="ss-correction"
+            value={settings.correction}
+            onChange={(e) => set('correction', e.target.value as CorrectionMode)}
+          >
+            <option value="off">Off: parser only</option>
+            <option value="rules">Rules</option>
+            <option value="rules+llm">Rules + local LLM</option>
+          </select>
+          <span className="hint">
+            Rules fix "at the rate", Malayalam words and numbers, and check values. The LLM
+            (Ollama, on this computer) is asked only about phrases the rules couldn't place.
+          </span>
+        </div>
+
+        {settings.correction === 'rules+llm' && (
+          <>
+            <div className="field">
+              <label htmlFor="ss-llm-model">LLM model</label>
+              <input
+                id="ss-llm-model"
+                value={settings.llmModel}
+                onChange={(e) => set('llmModel', e.target.value)}
+              />
+              <span className="hint">An Ollama model, e.g. qwen3:4b or gemma3:4b (ollama pull first).</span>
+            </div>
+            <div className="field">
+              <label htmlFor="ss-llm-url">LLM server URL</label>
+              <input
+                id="ss-llm-url"
+                value={settings.llmUrl}
+                onChange={(e) => set('llmUrl', e.target.value)}
+                placeholder="http://127.0.0.1:11434"
+              />
+              <span className="hint">Empty turns the LLM step off.</span>
+            </div>
+          </>
+        )}
       </div>
 
       <div className="field full">

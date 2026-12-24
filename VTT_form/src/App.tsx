@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from 
 import './App.css'
 import { useSpeechRecognition } from './useSpeechRecognition'
 import type { FieldName } from './voiceParser'
-import { routeTranscript } from './routeTranscript'
+import { correctPhrase, prepareCorrection } from './correction'
 import { EMPTY, FIELDS, type PersonDetails } from './fields'
 import {
   loadSettings,
@@ -51,24 +51,53 @@ function App() {
     setErrors((prev) => ({ ...prev, [name]: undefined }))
   }
 
-  /** Apply one finished phrase to the form (see routeTranscript.ts). */
-  const handleTranscript = (text: string) => {
-    const { values: next, changed, errors: found, message } = routeTranscript(
-      text,
-      valuesRef.current,
-      activeField,
-    )
-    if (changed.length) {
-      valuesRef.current = next
-      setValues(next)
+  // Phrases are corrected one at a time, in the order they were spoken, so
+  // each sees the fields the one before it filled.
+  const phraseQueue = useRef<Promise<void>>(Promise.resolve())
+
+  /** Apply one finished phrase to the form (see src/correction/). */
+  const handleTranscript = (heard: string) => {
+    const field = activeField
+    const settings = speechSettings
+    const run = async () => {
+      // The LLM step can take a second or two; say so if it does.
+      let checking = false
+      const slow = setTimeout(() => {
+        checking = true
+        setLastHeard(`Checking "${heard}"…`)
+      }, 400)
+      try {
+        const r = await correctPhrase(heard, valuesRef.current, field, settings)
+        if (speech.debug) console.debug('[voice] correction', r)
+        if (r.changed.length) {
+          // Only the fields this phrase changed: anything typed meanwhile stays.
+          const next = { ...valuesRef.current }
+          for (const f of r.changed) next[f] = r.values[f]
+          valuesRef.current = next
+          setValues(next)
+        }
+        setErrors((prev) => {
+          const merged = { ...prev, ...r.errors }
+          for (const f of r.changed) merged[f] = undefined
+          return merged
+        })
+        const tag = speech.debug && r.changed.length ? ` [${r.source}]` : ''
+        if (r.message !== null) setLastHeard(r.message + tag)
+        else if (checking) setLastHeard(null)
+      } finally {
+        clearTimeout(slow)
+      }
     }
-    setErrors((prev) => {
-      const merged = { ...prev, ...found }
-      for (const field of changed) merged[field] = undefined
-      return merged
+    phraseQueue.current = phraseQueue.current.then(run).catch((err) => {
+      console.error('[voice] correction failed', err)
     })
-    if (message !== null) setLastHeard(message)
   }
+
+  // Load the LLM into memory before the first phrase that needs it.
+  const { correction, llmUrl, llmModel } = speechSettings
+  useEffect(() => {
+    void prepareCorrection({ correction, llmUrl, llmModel })
+  }, [correction, llmUrl, llmModel])
 
   // ?debug only: save each phrase's audio to eval/clips for scripts/eval.ts.
   const [saveClips, setSaveClips] = useState(false)

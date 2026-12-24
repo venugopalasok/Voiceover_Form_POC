@@ -8,7 +8,7 @@ app picks out the fields.
 
 ```sh
 npm install
-npm run speech:setup   # once: installs whisper.cpp and Speaches (macOS, Homebrew)
+npm run speech:setup   # once: installs whisper.cpp, Speaches and Ollama + its model (macOS, Homebrew)
 npm run dev            # starts the app and the speech servers
 ```
 
@@ -18,6 +18,7 @@ npm run dev            # starts the app and the speech servers
 |---|---|---|
 | whisper.cpp | `http://127.0.0.1:8080` | Homebrew's `whisper-server`, natively so it uses the Mac's GPU. Started in the folder with the `ggml-*.bin` models (your home folder, or `WHISPER_MODELS_DIR`) on the app's default model |
 | Speaches | `http://127.0.0.1:8000` | From `.speech/speaches`. Downloads `Systran/faster-whisper-large-v3` (~3 GB) the first time |
+| Ollama | `http://127.0.0.1:11434` | The local LLM for text correction. Usually already running from the Ollama app |
 
 - A server that's already running is used as is, not started again.
 - Logs are in `.speech/logs/`.
@@ -66,6 +67,49 @@ The app switches the server to `ggml-large-v3.bin` itself; the file must be
 in the folder `whisper-server` was started from. Large-v3 takes about 7s
 per phrase, against 2–3s for Turbo. Translation keeps the meaning of some
 sentences but not all, so check what it fills in.
+
+The other way is to leave **Translate to English** off and the language
+empty (auto-detect), so Whisper writes Malayalam in Malayalam script. Text
+correction (below) then turns the field words, numbers and names into
+English. Translation often rewrites names and emails, so this may do
+better; `npm run eval` compares the two (`translate-*` against `auto-*`).
+
+## Text correction
+
+Between the speech model and the form, `src/correction/` cleans up what
+Whisper wrote:
+
+1. **Malayalam** (`malayalam.ts`): field words, numbers and months become
+   English, and names are transliterated (വേണു → Venu). This lets
+   Malayalam be transcribed rather than translated, since translation
+   rewrites names and emails.
+2. **Rules** (`normalize.ts`): "at the rate" → @, "g mail" → gmail, letter
+   names in spellings ("double you" → W), and numbers said in pairs
+   ("ninety eight forty seven" → 9847).
+3. **The parser** (`voiceParser.ts` via `routeTranscript.ts`), as before.
+4. **Checks** (`validate.ts`): email shape (fixing near-miss domains like
+   gmial.com), phone length, a plausible birth date, names made of letters.
+5. **A local LLM** (`llm.ts`, Ollama): asked only when the rules couldn't
+   tell which field a phrase is for, a value failed its check, a value came
+   from transliterated Malayalam, or Malayalam filled nothing. Its answer is
+   used only if every part of each value appears in what was heard
+   (`grounding.ts`), so it can't invent values, and it never overwrites a
+   value the rules got cleanly. If Ollama is down or slow (8s), the rules'
+   answer stands.
+
+Settings, in `.env.local` (see [`.env.example`](.env.example)) or the
+`?debug` panel:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VITE_CORRECTION` | `rules+llm` | `off` (parser only), `rules`, or `rules+llm` |
+| `VITE_CORRECTION_LLM_MODEL` | `qwen3:4b` | The Ollama model. `gemma3:4b` also works but is slower and more likely to fill a wrong value. Run `ollama pull <model>` first |
+| `VITE_CORRECTION_LLM_URL` | `http://127.0.0.1:11434` in dev, none in a build | The Ollama server |
+
+The form text holds personal details, so keep the LLM local. A deployed
+site has no LLM step unless `VITE_CORRECTION_LLM_URL` is set when building.
+With `?debug`, the "last heard" line shows `[rules]` or `[llm]`: the stage
+that filled the fields. `npm test` runs the correction tests.
 
 ## Improving accuracy
 

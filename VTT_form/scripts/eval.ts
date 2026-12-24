@@ -4,9 +4,10 @@
  *   npm run eval                       every config in eval/configs.json
  *   npm run eval -- --only app,turbo   just these configs
  *
- * For each config it sends every clip to the speech server, routes the
- * transcript through the same code as the app (src/routeTranscript.ts), and
- * reports word error rate and how often each field got the right value.
+ * For each config it sends every clip to the speech server, corrects and
+ * routes the transcript through the same code as the app (src/correction/),
+ * and reports word error rate and how often each field got the right value.
+ * Configs that differ only in text correction reuse the transcripts.
  * See eval/README.md for recording and labelling clips.
  */
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
@@ -14,7 +15,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { loadEnv } from 'vite'
 import { EMPTY, FIELDS, type PersonDetails } from '../src/fields'
-import { routeTranscript } from '../src/routeTranscript'
+import { correctPhrase } from '../src/correction'
 import type { FieldName } from '../src/voiceParser'
 import { isNoise } from '../src/transcribers'
 import { findModel } from '../src/transcribers/models'
@@ -61,6 +62,12 @@ type ClipResult = {
   fields: { field: FieldName; expected: string; got: string; ok: boolean }[]
   /** Fields filled that the clip didn't expect. */
   unexpected: FieldName[]
+  /** The transcript after the rule-based fixes. */
+  corrected: string
+  /** Which correction stage decided the values. */
+  source: 'rules' | 'llm'
+  /** How long the LLM took, if it was asked. */
+  llmMs: number | null
   error?: string
 }
 
@@ -100,12 +107,13 @@ export function wer(reference: string, hypothesis: string): number {
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-function scoreFields(clip: Clip, transcript: string) {
+async function scoreFields(clip: Clip, transcript: string, settings: SpeechSettings) {
   const before = { ...EMPTY, ...clip.valuesBefore }
   // The app drops what it takes for noise, so nothing gets filled.
-  const after = isNoise(transcript)
-    ? before
-    : routeTranscript(transcript, before, clip.activeField ?? null).values
+  const corrected = isNoise(transcript)
+    ? null
+    : await correctPhrase(transcript, before, clip.activeField ?? null, settings)
+  const after = corrected?.values ?? before
   const expected = clip.expected ?? {}
   const fields = (Object.entries(expected) as [FieldName, string][]).map(([field, want]) => ({
     field,
@@ -116,8 +124,20 @@ function scoreFields(clip: Clip, transcript: string) {
   const unexpected = FIELDS.map((f) => f.name).filter(
     (f) => !(f in expected) && after[f] !== before[f],
   )
-  return { fields, unexpected }
+  return {
+    fields,
+    unexpected,
+    corrected: corrected?.text ?? transcript,
+    source: corrected?.source ?? 'rules',
+    llmMs: corrected?.llm?.ms ?? null,
+  }
 }
+
+// Transcripts by speech settings and clip, so configs that only change the
+// text correction don't transcribe everything again.
+const transcripts = new Map<string, { transcript: string; ms: number; error?: string }>()
+const speechKey = (s: SpeechSettings) =>
+  JSON.stringify({ ...s, correction: undefined, llmUrl: undefined, llmModel: undefined })
 
 /* ------------------------------------------------------------------- run */
 
@@ -161,15 +181,19 @@ async function runConfig(settings: SpeechSettings, clips: Awaited<ReturnType<typ
   await engine.prepare(settings)
   const results: ClipResult[] = []
   for (const { clip, audio } of clips) {
-    const started = performance.now()
-    let transcript = ''
-    let error: string | undefined
-    try {
-      transcript = (await engine.transcribe(audio, settings)).trim()
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
+    const key = `${speechKey(settings)}|${clip.id}`
+    let heard = transcripts.get(key)
+    if (!heard) {
+      const started = performance.now()
+      try {
+        heard = { transcript: (await engine.transcribe(audio, settings)).trim(), ms: 0 }
+      } catch (err) {
+        heard = { transcript: '', ms: 0, error: err instanceof Error ? err.message : String(err) }
+      }
+      heard.ms = performance.now() - started
+      if (!heard.error) transcripts.set(key, heard)
     }
-    const ms = performance.now() - started
+    const { transcript, ms, error } = heard
     const spoken = clip.spoken?.trim() || 'en'
     results.push({
       id: clip.id,
@@ -178,7 +202,7 @@ async function runConfig(settings: SpeechSettings, clips: Awaited<ReturnType<typ
       ms,
       // Only verbatim English references give a meaningful WER.
       wer: spoken === 'en' && clip.reference?.trim() && !error ? wer(clip.reference, transcript) : null,
-      ...scoreFields(clip, transcript),
+      ...(await scoreFields(clip, transcript, settings)),
       error,
     })
     process.stdout.write('.')
@@ -216,6 +240,10 @@ function summarise(results: ClipResult[]) {
     bySpoken,
     unexpectedFills: results.reduce((n, r) => n + r.unexpected.length, 0),
     medianMs: median(results.filter((r) => !r.error).map((r) => r.ms)),
+    llmShare: results.length
+      ? results.filter((r) => r.llmMs !== null).length / results.length
+      : null,
+    llmMedianMs: median(results.flatMap((r) => (r.llmMs === null ? [] : [r.llmMs]))),
   }
 }
 
@@ -244,7 +272,10 @@ async function main() {
 
   for (const config of configs) {
     const settings = settingsFor(config, defaults)
-    console.log(`\n${config.name}: ${settings.engine} ${settings.model || "(server's model)"}${settings.translate ? ', translate' : ''}`)
+    const correction = settings.correction === 'rules+llm' ? `rules+llm (${settings.llmModel})` : settings.correction
+    console.log(
+      `\n${config.name}: ${settings.engine} ${settings.model || "(server's model)"}${settings.translate ? ', translate' : ''}, correction ${correction}`,
+    )
     let results: ClipResult[]
     try {
       results = await runConfig(settings, clips)
@@ -266,7 +297,8 @@ async function main() {
     for (const r of worst) {
       const misses = r.fields.filter((f) => !f.ok).map((f) => `${f.field}: want "${f.expected}", got "${f.got}"`)
       if (r.unexpected.length) misses.push(`also filled ${r.unexpected.join(', ')}`)
-      console.log(`  ✗ ${r.id} [${r.spoken}] "${r.transcript}"${r.error ? ` ERROR ${r.error}` : ''}`)
+      const fixed = r.corrected !== r.transcript ? ` → "${r.corrected}"` : ''
+      console.log(`  ✗ ${r.id} [${r.spoken}, ${r.source}] "${r.transcript}"${fixed}${r.error ? ` ERROR ${r.error}` : ''}`)
       for (const m of misses) console.log(`      ${m}`)
     }
 
@@ -278,6 +310,8 @@ async function main() {
       'WER (en)': pct(summary.wer),
       'extra fills': summary.unexpectedFills,
       'median ms': summary.medianMs === null ? '–' : Math.round(summary.medianMs),
+      'LLM asked': pct(summary.llmShare),
+      'LLM ms': summary.llmMedianMs === null ? '–' : Math.round(summary.llmMedianMs),
       errors: summary.errors,
     })
   }

@@ -4,7 +4,8 @@ Record phrases in the app, write down what was meant, then score any
 speech settings against them with `npm run eval`. Two numbers come out:
 
 - **Field accuracy**: how often a field ends up with the right value
-  after the app parses the transcript. This is what users see, so it's the
+  after the app corrects and parses the transcript (see "Text correction"
+  in the [main README](../README.md)). This is what users see, so it's the
   main score. It's also broken down per field and per spoken language.
 - **WER (en)**: word error rate of the raw transcript, for clips spoken in
   English only. Translations of Malayalam can be right in many wordings,
@@ -59,6 +60,13 @@ exactly what `npm run dev` uses (`.env` plus `.env.local`).
 - For a cloud server, set the key in your shell, not in `configs.json`:
   `SPEECH_API_KEY=... npm run eval -- --only openai`.
 
-The script prints the clips it got wrong and a summary table. Every clip's
+- `settings` can also set `correction` (`off`, `rules`, `rules+llm`) and
+  `llmModel`, e.g. `auto-rules-qwen`. Configs that differ only in these
+  share one transcription per clip, so they're cheap to add. The `rules+llm`
+  ones need Ollama running (`npm run speech` starts it).
+
+The script prints the clips it got wrong (with the corrected text and the
+stage that filled them) and a summary table. "LLM asked" is the share of
+phrases sent to the LLM, and "LLM ms" its median time. Every clip's
 transcript and score is saved in `eval/results/<time>-<config>.json`, so
 you can compare runs over time.

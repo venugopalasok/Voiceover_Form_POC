@@ -38,7 +38,21 @@ export type SpeechSettings = {
    * model trained to translate, like large-v3; Turbo isn't.
    */
   translate: boolean
+  /**
+   * What happens to the text before it fills the form (src/correction/):
+   * "off" uses the parser as is, "rules" adds rule-based fixes (Indian-
+   * English dictation, Malayalam, validation), "rules+llm" also asks a
+   * local LLM about phrases the rules couldn't handle.
+   */
+  correction: CorrectionMode
+  /** Ollama server for "rules+llm". Empty turns the LLM step off. */
+  llmUrl: string
+  /** Ollama model name, e.g. "qwen3:4b". */
+  llmModel: string
 }
+
+export type CorrectionMode = 'off' | 'rules' | 'rules+llm'
+const CORRECTION_MODES: CorrectionMode[] = ['off', 'rules', 'rules+llm']
 
 // Vite's import.meta.env, or plain strings (from loadEnv) in scripts/eval.ts.
 type Env = Partial<Record<string, string | boolean | undefined>>
@@ -50,6 +64,8 @@ const num = (value: unknown, fallback: number) => {
 const str = (value: unknown) => (typeof value === 'string' ? value : undefined)
 
 const WHISPER_CPP_URL = 'http://127.0.0.1:8080'
+const OLLAMA_URL = 'http://127.0.0.1:11434'
+export const DEFAULT_LLM_MODEL = 'qwen3:4b'
 const OPENAI_COMPATIBLE_URL = 'http://localhost:8000'
 
 /** The default settings that VITE_* variables describe (see .env.example). */
@@ -82,6 +98,11 @@ export function settingsFromEnv(env: Env): SpeechSettings {
     temperatureInc: num(env.VITE_WHISPER_TEMPERATURE_INC, 0.2),
     noSpeechThreshold: num(env.VITE_WHISPER_NO_SPEECH_THOLD, 0.6),
     translate: env.VITE_WHISPER_TRANSLATE === 'true',
+    correction: CORRECTION_MODES.find((m) => m === env.VITE_CORRECTION) ?? 'rules+llm',
+    // The LLM runs on this computer, so a deployed site has none unless
+    // VITE_CORRECTION_LLM_URL names one. (Scripts have no DEV flag: local.)
+    llmUrl: str(env.VITE_CORRECTION_LLM_URL) ?? (env.DEV === false ? '' : OLLAMA_URL),
+    llmModel: str(env.VITE_CORRECTION_LLM_MODEL) || DEFAULT_LLM_MODEL,
   }
 }
 

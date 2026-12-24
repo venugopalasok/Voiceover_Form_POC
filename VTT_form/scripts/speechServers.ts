@@ -9,6 +9,8 @@
  *                app can switch models by file name (POST /load).
  *   Speaches     faster-whisper behind an OpenAI-style API on :8000, from
  *                .speech/speaches. Downloads its model on first start.
+ *   Ollama       the local LLM for text correction (src/correction/) on
+ *                :11434. Usually already running from the Ollama app.
  *
  * A server that's already running (e.g. started by hand) is left alone.
  * Each server's output goes to .speech/logs/<name>.log.
@@ -39,6 +41,7 @@ type Server = {
 
 const WHISPER_URL = 'http://127.0.0.1:8080'
 const SPEACHES_URL = 'http://127.0.0.1:8000'
+const OLLAMA_URL = 'http://127.0.0.1:11434'
 
 function servers(root: string, env: Env): Record<string, Server> {
   return {
@@ -92,6 +95,19 @@ function servers(root: string, env: Env): Record<string, Server> {
         }
       },
     },
+    ollama: {
+      name: 'Ollama',
+      url: OLLAMA_URL,
+      health: `${OLLAMA_URL}/api/version`,
+      readyTimeoutMs: 60_000,
+      // Ollama allows browser calls from localhost pages by default.
+      command: () => ({
+        cmd: 'ollama',
+        args: ['serve'],
+        cwd: root,
+        env: { OLLAMA_HOST: '127.0.0.1:11434' },
+      }),
+    },
   }
 }
 
@@ -118,7 +134,7 @@ export type SpeechServers = { stop: () => void }
 
 /** Start every server that isn't already running. Returns at once; readiness is logged. */
 export function startSpeechServers(root: string, env: Env, log: Log): SpeechServers {
-  const choice = (env.SPEECH_SERVERS ?? 'whisper,speaches').toLowerCase()
+  const choice = (env.SPEECH_SERVERS ?? 'whisper,speaches,ollama').toLowerCase()
   const all = servers(root, env)
   const names = choice === 'off' ? [] : choice.split(',').map((s) => s.trim()).filter(Boolean)
   for (const name of names) {

@@ -4,5 +4,14 @@
   { "name": "large-v3-en", "model": "large-v3", "settings": { "language": "en", "translate": false } },
   { "name": "large-v3-auto", "model": "large-v3", "settings": { "language": "auto", "translate": false } },
   { "name": "large-v3-translate", "model": "large-v3", "settings": { "language": "auto", "translate": true, "temperatureInc": 0 } },
-  { "name": "large-v3-translate-no-prompt", "model": "large-v3", "settings": { "language": "auto", "translate": true, "temperatureInc": 0, "prompt": "" } }
+  { "name": "large-v3-translate-no-prompt", "model": "large-v3", "settings": { "language": "auto", "translate": true, "temperatureInc": 0, "prompt": "" } },
+
+  { "name": "translate-parser-only", "model": "large-v3", "settings": { "language": "auto", "translate": true, "temperatureInc": 0, "correction": "off" } },
+  { "name": "translate-rules", "model": "large-v3", "settings": { "language": "auto", "translate": true, "temperatureInc": 0, "correction": "rules" } },
+  { "name": "translate-rules-gemma", "model": "large-v3", "settings": { "language": "auto", "translate": true, "temperatureInc": 0, "correction": "rules+llm", "llmModel": "gemma3:4b" } },
+  { "name": "translate-rules-qwen", "model": "large-v3", "settings": { "language": "auto", "translate": true, "temperatureInc": 0, "correction": "rules+llm", "llmModel": "qwen3:4b" } },
+  { "name": "auto-parser-only", "model": "large-v3", "settings": { "language": "auto", "translate": false, "correction": "off" } },
+  { "name": "auto-rules", "model": "large-v3", "settings": { "language": "auto", "translate": false, "correction": "rules" } },
+  { "name": "auto-rules-gemma", "model": "large-v3", "settings": { "language": "auto", "translate": false, "correction": "rules+llm", "llmModel": "gemma3:4b" } },
+  { "name": "auto-rules-qwen", "model": "large-v3", "settings": { "language": "auto", "translate": false, "correction": "rules+llm", "llmModel": "qwen3:4b" } }
 ]
