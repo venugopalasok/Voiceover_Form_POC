@@ -109,6 +109,10 @@ Whisper wrote:
 3. **The parser** (`voiceParser.ts` via `routeTranscript.ts`), as before.
 4. **Checks** (`validate.ts`): email shape (fixing near-miss domains like
    gmial.com), phone length, a plausible birth date, names made of letters.
+   An email is also matched against the first and last name already in
+   the form: "venu gopaal at gmail dot com" with Venu Gopal filled in gives
+   venugopal@gmail.com. An email spelled out letter by letter is kept as
+   spelled.
 5. **A local LLM** (`llm.ts`, Ollama): asked only when the rules couldn't
    tell which field a phrase is for, a value failed its check, a value came
    from transliterated Malayalam, or Malayalam filled nothing. Its answer is

@@ -6,7 +6,7 @@ import { alnum, isGrounded } from './grounding'
 import { askLlm, warmUpLlm, type LlmAnswer } from './llm'
 import { hasMalayalam, readMalayalam } from './malayalam'
 import { normalizeTranscript } from './normalize'
-import { checkValue } from './validate'
+import { addNameWordsToEmail, checkValue, matchEmailToNames } from './validate'
 
 /*
  * The text-correction engine between the speech model and the form:
@@ -33,6 +33,8 @@ export type CorrectionResult = RouteResult & {
 }
 
 const TRANSLITERATED = 'transliterated Malayalam'
+// Three single letters in a row: "V, E, N, U" / "V-E-N-U".
+const SPELLED = /\b[a-z]\b[\s,.-]+[a-z]\b[\s,.-]+[a-z]\b/i
 const isNameField = (f: FieldName) => f === 'firstName' || f === 'lastName'
 
 /**
@@ -161,6 +163,16 @@ export async function correctPhrase(
         answer: null,
         error: err instanceof Error ? err.message : String(err),
       }
+    }
+  }
+
+  // Spell the email like the names already given, unless it was spelled out.
+  if (changed.includes('email') && !SPELLED.test(text)) {
+    const names = [values.firstName, values.lastName]
+    const matched = matchEmailToNames(addNameWordsToEmail(values.email, text, names), names)
+    if (matched !== values.email) {
+      message = message?.replace(values.email, matched) ?? null
+      values.email = matched
     }
   }
 

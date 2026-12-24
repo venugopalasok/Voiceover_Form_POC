@@ -344,3 +344,45 @@ describe('voice stays on a field until told to move', () => {
     assert.equal(values.firstName, 'Venu')
   })
 })
+
+describe('email spelled like the names given', () => {
+  const named = { ...EMPTY, firstName: 'Venu', lastName: 'Gopal' }
+  const email = async (text: string, current = named) =>
+    (await correctPhrase(text, current, 'email', RULES)).values.email
+
+  it('fixes a near miss of the names', async () => {
+    assert.equal(await email('venugopaal at gmail dot com'), 'venugopal@gmail.com')
+    assert.equal(await email('venu dot gopol at gmail dot com'), 'venu.gopal@gmail.com')
+    assert.equal(await email('gopaal venu at gmail dot com'), 'gopalvenu@gmail.com')
+    assert.equal(await email('v gopaal 1990 at gmail dot com'), 'vgopal1990@gmail.com')
+  })
+  it('keeps the names said before "at" as part of the email', async () => {
+    assert.equal(await email('my email is venu gopal at gmail dot com'), 'venugopal@gmail.com')
+    assert.equal(await email('venu gopaal at gmail dot com'), 'venugopal@gmail.com')
+    assert.equal(await email('contact venu at gmail dot com'), 'venu@gmail.com')
+    assert.equal(await email('venu dot gopal at gmail dot com'), 'venu.gopal@gmail.com')
+  })
+  it('uses names given in the same phrase', async () => {
+    const r = await correctPhrase(
+      'my name is Venu Gopal and my email is venugopol at gmail dot com',
+      EMPTY,
+      null,
+      RULES,
+    )
+    assert.equal(r.values.email, 'venugopal@gmail.com')
+  })
+  it('leaves other emails alone', async () => {
+    assert.equal(await email('venus at gmail dot com'), 'venus@gmail.com')
+    assert.equal(await email('anna dot k at gmail dot com'), 'anna.k@gmail.com')
+    assert.equal(await email('gopi at gmail dot com'), 'gopi@gmail.com')
+    assert.equal(await email('venugopaal at gmail dot com', EMPTY), 'venugopaal@gmail.com')
+  })
+  it('trusts an email spelled out letter by letter', async () => {
+    assert.equal(await email('G-O-P-A-A-L at gmail dot com'), 'gopaal@gmail.com')
+  })
+  it('waits for the whole email when dictated in pieces', async () => {
+    let r = await correctPhrase('venugopaal', named, 'email', RULES)
+    r = await correctPhrase('at gmail dot com', r.values, 'email', RULES)
+    assert.equal(r.values.email, 'venugopal@gmail.com')
+  })
+})

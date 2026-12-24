@@ -89,3 +89,103 @@ export function checkValue(field: FieldName, value: string, today = new Date()):
       return value.trim() ? ok(value) : bad(value, 'empty')
   }
 }
+
+const nameWords = (names: string[]) => [
+  ...new Set(
+    names.flatMap((n) => n.toLowerCase().split(/[\s.'-]+/)).filter((w) => /^[a-z]{2,}$/.test(w)),
+  ),
+]
+
+/** One or two letters off a name, by length; short names must match exactly. */
+const nearName = (word: string, words: string[]) =>
+  words.some((w) => editDistance(word, w) <= (w.length >= 9 ? 2 : w.length >= 5 ? 1 : 0))
+
+/**
+ * The parser takes only the word just before "at" ("contact venu at …"
+ * shouldn't give "contactvenu"), so "venu gopal at gmail dot com" gives
+ * gopal@gmail.com. Names said just before it are part of the email too:
+ * with Venu Gopal in the form, that becomes venugopal@gmail.com.
+ */
+export function addNameWordsToEmail(email: string, text: string, names: string[]): string {
+  const at = email.indexOf('@')
+  const words = nameWords(names)
+  if (at <= 0 || !words.length) return email
+  const local = email.slice(0, at)
+  const tokens = text
+    .toLowerCase()
+    .replace(/@/g, ' at ')
+    .split(/\s+/)
+    .map((t) => t.replace(/[^a-z0-9._-]/g, ''))
+    .filter(Boolean)
+  for (let k = tokens.length - 1; k > 0; k--) {
+    if (tokens[k] !== 'at' || !local.endsWith(tokens[k - 1])) continue
+    const before: string[] = []
+    for (let j = k - 2; j >= 0 && before.length < 3; j--) {
+      const t = tokens[j]
+      // A name, or a name's initial ("v gopal at …").
+      const initial = t.length === 1 && words.some((w) => w[0] === t)
+      if (!/^[a-z]+$/.test(t) || !(initial || nearName(t, words))) break
+      before.unshift(t)
+    }
+    // Only when the email doesn't already start with them.
+    const joined = before.join('')
+    if (joined && !local.startsWith(joined)) return joined + email
+    return email
+  }
+  return email
+}
+
+/** Every way to write up to 3 of the names in one email part: "venugopal", "vgopal", "gopalvenu". */
+function nameSpellings(words: string[]): string[] {
+  const out = new Set<string>()
+  const walk = (used: number[], text: string, full: number) => {
+    if (full > 0) out.add(text)
+    if (used.length === 3) return
+    words.forEach((w, i) => {
+      if (used.includes(i)) return
+      walk([...used, i], text + w, full + 1)
+      walk([...used, i], text + w[0], full)
+    })
+  }
+  walk([], '', 0)
+  return [...out]
+}
+
+/**
+ * Whisper often gets a name right in the name fields but slightly wrong in
+ * the email ("venugopaal@gmail.com" for Venu Gopal). Each part of the
+ * email's local part that is one or two letters off the names already in
+ * the form is spelled the way the names are. Short names need an exact
+ * match ("venus" stays "venus" for Venu), and a near miss that matches two
+ * spellings equally well is left alone.
+ */
+export function matchEmailToNames(email: string, names: string[]): string {
+  const at = email.indexOf('@')
+  if (at <= 0) return email
+  const words = nameWords(names)
+  if (!words.length) return email
+  const spellings = nameSpellings(words)
+
+  const local = email
+    .slice(0, at)
+    .split(/([._-])/)
+    .map((part) => {
+      const m = /^([a-z]{4,})(\d*)$/.exec(part)
+      if (!m) return part
+      const [, letters, digits] = m
+      let best: { text: string; d: number } | null = null
+      let tie = false
+      for (const s of spellings) {
+        const d = editDistance(letters, s)
+        if (!best || d < best.d) {
+          best = { text: s, d }
+          tie = false
+        } else if (d === best.d && s !== best.text) tie = true
+      }
+      if (!best || best.d === 0 || tie) return part
+      const allowed = best.text.length >= 9 ? 2 : best.text.length >= 5 ? 1 : 0
+      return best.d <= allowed ? best.text + digits : part
+    })
+    .join('')
+  return local + email.slice(at)
+}
