@@ -121,6 +121,84 @@
   outline-offset: 1px;
 }
 
+/* The field voice input is filling: a soft pulsing glow, stronger while
+   the speaker is talking, and a flash (App.tsx) when text lands. */
+.field {
+  --voice: #6b5bff;
+  --flash: rgba(107, 91, 255, 0.22);
+}
+
+.field.voice-target input,
+.field.voice-target textarea {
+  border-color: var(--voice);
+  animation: voice-glow 2.4s ease-in-out infinite;
+}
+
+.field.voice-target.speaking input,
+.field.voice-target.speaking textarea {
+  animation-duration: 1.1s;
+  box-shadow: 0 0 0 4px rgba(107, 91, 255, 0.35);
+}
+
+@keyframes voice-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px rgba(107, 91, 255, 0.15);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(107, 91, 255, 0.3);
+  }
+}
+
+.voice-tag {
+  margin-left: 0.5rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #fff;
+  background: var(--voice);
+  vertical-align: middle;
+}
+
+.voice-tag::before {
+  content: '';
+  display: inline-block;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-right: 0.3rem;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 0.05rem;
+  animation: voice-dot 1.2s ease-in-out infinite;
+}
+
+@keyframes voice-dot {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field.voice-target input,
+  .field.voice-target textarea,
+  .voice-tag::before {
+    animation: none;
+  }
+  .field.voice-target input,
+  .field.voice-target textarea {
+    box-shadow: 0 0 0 3px rgba(107, 91, 255, 0.3);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .field {
+    --voice: #8f84ff;
+    --flash: rgba(143, 132, 255, 0.28);
+  }
+}
+
 .field [aria-invalid='true'] {
   border-color: #c0392b;
 }

@@ -251,3 +251,96 @@ describe('regression: English phrases fill the same fields as before', () => {
     })
   }
 })
+
+describe('voice stays on a field until told to move', () => {
+  /** Speak phrases in order, the way the app does, starting on no field. */
+  async function speak(phrases: string[], settings = RULES, ask?: (r: LlmRequest) => Promise<LlmAnswer>) {
+    let values: PersonDetails = EMPTY
+    let field: FieldName | null = null
+    const results = []
+    for (const p of phrases) {
+      const r = await correctPhrase(p, values, field, settings, ask)
+      values = r.values
+      field = r.field
+      results.push(r)
+    }
+    return { values, field, results }
+  }
+
+  it('starts on the first field and adds pieces to it', async () => {
+    const { values, field } = await speak(['Venu', 'Gopal'])
+    assert.equal(values.firstName, 'Venu Gopal')
+    assert.equal(values.lastName, '')
+    assert.equal(field, 'firstName')
+  })
+  it('moves on with "next" and back with "back"', async () => {
+    const { values, field } = await speak(['Venu', 'Next.', 'Ashok', 'OK, go back', 'Gopal'])
+    assert.equal(values.firstName, 'Venu Gopal')
+    assert.equal(values.lastName, 'Ashok')
+    assert.equal(field, 'firstName')
+  })
+  it('understands other ways of moving on', async () => {
+    for (const p of ['move on', 'next field', 'go to the next one', "I'm done", 'skip it', 'അടുത്തത്']) {
+      const { field, results } = await speak(['Venu', p])
+      assert.equal(field, 'lastName', p)
+      assert.equal(results[1].command, 'next', p)
+    }
+  })
+  it('takes "next" said after or before a value', async () => {
+    let s = await speak(['Venu Gopal, next.'])
+    assert.equal(s.values.firstName, 'Venu Gopal')
+    assert.equal(s.field, 'lastName')
+    s = await speak(['Venu', 'next, Ashok'])
+    assert.deepEqual([s.values.firstName, s.values.lastName], ['Venu', 'Ashok'])
+    assert.equal(s.field, 'lastName')
+  })
+  it('jumps to a named field and stays there', async () => {
+    const { values, field } = await speak(['my email is venu', 'at gmail dot com'])
+    assert.equal(values.email, 'venu@gmail.com')
+    assert.equal(field, 'email')
+  })
+  it('naming a field replaces its value', async () => {
+    const { values } = await speak(['Venu', 'Gopal', 'my first name is Anil'])
+    assert.equal(values.firstName, 'Anil')
+  })
+  it('moves to a field named without a value', async () => {
+    const { values, field } = await speak(['phone number', '98470', '12345'])
+    assert.equal(field, 'phone')
+    assert.equal(values.phone, '9847012345')
+  })
+  it('replaces the date of birth rather than adding to it', async () => {
+    const { values } = await speak(['date of birth 12 March 1990', '13 March 1990'])
+    assert.equal(values.dateOfBirth, '1990-03-13')
+  })
+  it('adds address lines', async () => {
+    const { values } = await speak(['address', '12 MG Road', 'Kochi'])
+    assert.equal(values.address, '12 MG Road Kochi')
+  })
+  it('"clear that" empties the field, "undo" is left to the app', async () => {
+    const s = await speak(['Venu Gopal', 'clear that'])
+    assert.equal(s.values.firstName, '')
+    assert.equal(s.results[1].command, 'clear')
+    assert.deepEqual(s.results[1].changed, ['firstName'])
+    const u = await speak(['Venu', 'Gopal', 'undo that'])
+    assert.equal(u.results[2].command, 'undo')
+    assert.deepEqual(u.results[2].changed, [])
+  })
+  it('stays on the last field at the end', async () => {
+    const { field } = await speak(['address', 'Kochi', 'next'])
+    assert.equal(field, 'address')
+  })
+  it("doesn't ask the LLM about half an email or a command", async () => {
+    let asked = 0
+    const ask = async () => {
+      asked++
+      return { fields: {}, ignore: true }
+    }
+    const { values } = await speak(['email', 'venu', 'at gmail dot com', 'next'], LLM, ask)
+    assert.equal(values.email, 'venu@gmail.com')
+    assert.equal(asked, 0)
+  })
+  it('still ignores small talk', async () => {
+    const { values } = await speak(['Venu', 'Hi, how are you doing today?'])
+    assert.equal(values.firstName, 'Venu')
+  })
+})

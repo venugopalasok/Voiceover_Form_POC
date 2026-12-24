@@ -82,7 +82,10 @@ export async function correctPhrase(
   for (const field of changed) {
     const check = checkValue(field, values[field])
     values[field] = check.value
-    if (check.problem) uncertain[field] = check.problem
+    // An email or phone number dictated in pieces is incomplete until the
+    // last piece, so a failed shape check there is no reason for doubt.
+    const partial = r.dictated.includes(field) && (field === 'email' || field === 'phone')
+    if (check.problem && !partial) uncertain[field] = check.problem
     // A value built from transliterated Malayalam ("Kochiyil", or
     // "Ippol" from "ഞാൻ ഇപ്പോൾ…" = "I'm now…") is worth a second opinion.
     if (malayalam.transliterated.some((w) => values[field].includes(w))) {
@@ -91,9 +94,11 @@ export async function correctPhrase(
   }
   let message = changed.length ? summary(values, changed) : r.message
   let unrouted = r.unrouted
+  let field = r.field
 
   const needsLlm =
     usesLlm(settings) &&
+    r.command === null &&
     (Object.keys(errors).length > 0 ||
       Object.keys(uncertain).length > 0 ||
       unrouted ||
@@ -143,6 +148,9 @@ export async function correctPhrase(
       if (used.length) {
         source = 'llm'
         unrouted = false
+        // With no field named, voice input follows the LLM's placement.
+        const named = r.changed.some((f) => !r.dictated.includes(f))
+        if (!named) field = used[used.length - 1]
       }
       if (changed.length) message = summary(values, changed)
       else if (r.changed.length) message = null
@@ -156,5 +164,19 @@ export async function correctPhrase(
     }
   }
 
-  return { values, changed, errors, message, unrouted, text, source, uncertain, llm }
+  const dictated = r.dictated.filter((f) => changed.includes(f))
+  return {
+    ...r,
+    values,
+    changed,
+    errors,
+    message,
+    unrouted,
+    field,
+    dictated,
+    text,
+    source,
+    uncertain,
+    llm,
+  }
 }

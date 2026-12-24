@@ -3,7 +3,7 @@ import './App.css'
 import { useSpeechRecognition } from './useSpeechRecognition'
 import type { FieldName } from './voiceParser'
 import { correctPhrase, prepareCorrection } from './correction'
-import { EMPTY, FIELDS, type PersonDetails } from './fields'
+import { EMPTY, FIELDS, labelOf, type PersonDetails } from './fields'
 import {
   loadSettings,
   saveSettings,
@@ -31,8 +31,18 @@ function App() {
   const [values, setValues] = useState<PersonDetails>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({})
   const [submitted, setSubmitted] = useState<PersonDetails | null>(null)
-  // The field the cursor is in, if any. Dictation goes there first.
-  const [activeField, setActiveField] = useState<FieldName | null>(null)
+  // The field voice input is on. Dictation adds to it until the speaker
+  // says "next" / "back", names another field, or clicks into one. The ref
+  // updates synchronously so queued phrases see the previous one's move.
+  const [voiceField, setVoiceFieldState] = useState<FieldName>(FIELDS[0].name)
+  const voiceFieldRef = useRef<FieldName>(FIELDS[0].name)
+  const setVoiceField = (name: FieldName) => {
+    voiceFieldRef.current = name
+    setVoiceFieldState(name)
+  }
+  // Each voice change, newest last, so "undo" can put the field back.
+  const history = useRef<{ before: Partial<PersonDetails>; field: FieldName }[]>([])
+  const inputs = useRef(new Map<FieldName, HTMLInputElement | HTMLTextAreaElement>())
   const [lastHeard, setLastHeard] = useState<string | null>(null)
   // Mirror of `values` that updates synchronously, so several phrases
   // recognised in one go each see the fields the previous one filled.
@@ -55,11 +65,42 @@ function App() {
   // each sees the fields the one before it filled.
   const phraseQueue = useRef<Promise<void>>(Promise.resolve())
 
+  /** Briefly light up a field voice just wrote to. */
+  const flash = (name: FieldName) => {
+    const el = inputs.current.get(name)
+    if (!el) return
+    const color = getComputedStyle(el).getPropertyValue('--flash').trim() || 'rgba(107, 91, 255, 0.25)'
+    el.animate([{ backgroundColor: color }, { backgroundColor: color, offset: 0.3 }, {}], {
+      duration: 900,
+      easing: 'ease-out',
+    })
+  }
+
+  // Keep the field voice moved to on screen.
+  useEffect(() => {
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    inputs.current.get(voiceField)?.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' })
+  }, [voiceField])
+
+  /** "undo": put back whatever the last voice change replaced. */
+  const undo = () => {
+    const last = history.current.pop()
+    if (!last) {
+      setLastHeard('Nothing to undo.')
+      return
+    }
+    valuesRef.current = { ...valuesRef.current, ...last.before }
+    setValues(valuesRef.current)
+    setVoiceField(last.field)
+    for (const f of Object.keys(last.before) as FieldName[]) flash(f)
+    setLastHeard(`Undid the last change to ${labelOf(last.field)}`)
+  }
+
   /** Apply one finished phrase to the form (see src/correction/). */
   const handleTranscript = (heard: string) => {
-    const field = activeField
     const settings = speechSettings
     const run = async () => {
+      const field = voiceFieldRef.current
       // The LLM step can take a second or two; say so if it does.
       let checking = false
       const slow = setTimeout(() => {
@@ -69,13 +110,24 @@ function App() {
       try {
         const r = await correctPhrase(heard, valuesRef.current, field, settings)
         if (speech.debug) console.debug('[voice] correction', r)
+        if (r.command === 'undo') {
+          undo()
+          return
+        }
         if (r.changed.length) {
           // Only the fields this phrase changed: anything typed meanwhile stays.
           const next = { ...valuesRef.current }
-          for (const f of r.changed) next[f] = r.values[f]
+          const before: Partial<PersonDetails> = {}
+          for (const f of r.changed) {
+            before[f] = next[f]
+            next[f] = r.values[f]
+          }
+          history.current.push({ before, field: r.changed[r.changed.length - 1] })
           valuesRef.current = next
           setValues(next)
+          r.changed.forEach(flash)
         }
+        if (r.field) setVoiceField(r.field)
         setErrors((prev) => {
           const merged = { ...prev, ...r.errors }
           for (const f of r.changed) merged[f] = undefined
@@ -104,7 +156,7 @@ function App() {
   const speech = useSpeechRecognition(handleTranscript, speechSettings, {
     saveClips,
     // The form as it was before the phrase, saved with the clip.
-    getContext: () => ({ activeField, values: valuesRef.current }),
+    getContext: () => ({ activeField: voiceFieldRef.current, values: valuesRef.current }),
   })
   const listening = speech.listening
   const { start: startListening, supported: micSupported } = speech
@@ -141,6 +193,8 @@ function App() {
   }
 
   const handleReset = () => {
+    history.current = []
+    setVoiceField(FIELDS[0].name)
     valuesRef.current = EMPTY
     setValues(EMPTY)
     setLastHeard(null)
@@ -203,8 +257,9 @@ function App() {
             listening && (
               <p className="hint">
                 Listening{speech.engineLabel && ` (${speech.engineLabel})`}… just
-                start talking. Say e.g. "first name Alex", "email alex at example dot com", or spell
-                a name: "last name Ashok, A-S-H-O-K".
+                start talking. What you say goes into the highlighted field until you say
+                "next" or "back", or name a field ("my email is…"). Say "clear that" or
+                "undo" to fix a mistake, or spell a name: "Ashok, A-S-H-O-K".
               </p>
             )
           )}
@@ -223,25 +278,42 @@ function App() {
               name: field.name,
               value: values[field.name],
               onChange: handleChange,
-              onFocus: () => setActiveField(field.name),
-              onBlur: () => setActiveField(null),
+              onFocus: () => setVoiceField(field.name),
               autoComplete: field.autoComplete,
               'aria-invalid': !!error,
               'aria-describedby': error ? `${id}-error` : undefined,
             }
+            const ref = (el: HTMLInputElement | HTMLTextAreaElement | null) => {
+              if (el) inputs.current.set(field.name, el)
+              else inputs.current.delete(field.name)
+            }
+            // The field voice input is filling right now.
+            const target = listening && voiceField === field.name
             return (
               <div
                 key={field.name}
-                className={`field ${field.type === 'textarea' ? 'full' : ''}`}
+                className={[
+                  'field',
+                  field.type === 'textarea' && 'full',
+                  target && 'voice-target',
+                  target && speech.speaking && 'speaking',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
                 <label htmlFor={id}>
                   {field.label}
                   {field.required && <span className="req"> *</span>}
+                  {target && (
+                    <span className="voice-tag" aria-hidden="true">
+                      Listening
+                    </span>
+                  )}
                 </label>
                 {field.type === 'textarea' ? (
-                  <textarea rows={3} {...common} />
+                  <textarea rows={3} ref={ref} {...common} />
                 ) : (
-                  <input type={field.type} {...common} />
+                  <input type={field.type} ref={ref} {...common} />
                 )}
                 {error && (
                   <span id={`${id}-error`} className="error">

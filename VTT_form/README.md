@@ -26,6 +26,26 @@ npm run dev            # starts the app and the speech servers
 - `SPEECH_SERVERS=whisper npm run dev` starts only whisper.cpp, and
   `SPEECH_SERVERS=off` starts none.
 
+## Filling in the form by voice
+
+Voice input is always on one field, which glows and has a **Listening**
+tag. It starts on the first field. What you say is added to that field
+until you move on:
+
+| Say | What happens |
+|---|---|
+| "next", "move on", "done", "skip it", അടുത്തത് | Go to the next field. "Venu Gopal, next" fills the field, then moves on |
+| "back", "previous" | Go to the previous field |
+| "my email is…", "phone number" | Jump to that field and stay there. A value said with it replaces what's there |
+| "clear that", "delete it" | Empty the field |
+| "undo", "scratch that" | Take back the last change |
+
+Clicking into a field moves voice input there too. Names and addresses
+are added with a space. Email and phone pieces are joined: "venu", then
+"at gmail dot com", makes venu@gmail.com. A date of birth is replaced.
+The field flashes when text lands in it. The routing is in
+`src/routeTranscript.ts`.
+
 ## Changing the speech model
 
 The models to choose from are listed in
