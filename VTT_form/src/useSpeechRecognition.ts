@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createTranscriber, describeModel } from './transcribers'
+import { createTranscriber, describeModel, isNoise } from './transcribers'
 import { encodeWav } from './transcribers/wav'
 import { WHISPER_RATE } from './transcribers/types'
 import type { SpeechSettings } from './transcribers/speechSettings'
+import type { FieldName } from './voiceParser'
+import type { PersonDetails } from './fields'
 
 /*
  * Speech-to-text using the server and model in the settings (see
@@ -97,12 +99,6 @@ async function to16k(samples: Float32Array, fromRate: number) {
   return (await ctx.startRendering()).getChannelData(0)
 }
 
-// What Whisper sometimes "hears" in silence or noise.
-const isNoise = (text: string) =>
-  !text ||
-  /^[[(].*[\])]$/.test(text) || // [BLANK_AUDIO], (music), ...
-  /^(you|thank you\.?|thanks for watching!?|\.+|no speech( detected)?\.?)$/i.test(text)
-
 const MIC_ERRORS: Record<string, string> = {
   NotAllowedError: 'Microphone access was blocked. Allow it in your browser settings.',
   NotFoundError: 'No microphone was found.',
@@ -111,11 +107,59 @@ const MIC_ERRORS: Record<string, string> = {
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
+/** What the form looked like when a phrase was spoken. */
+export type ClipContext = { activeField: FieldName | null; values: PersonDetails }
+
+export type SpeechOptions = {
+  /**
+   * ?debug only: send each phrase's audio to the dev server, which saves
+   * it in eval/clips for scripts/eval.ts (see vite.config.ts).
+   */
+  saveClips?: boolean
+  getContext?: () => ClipContext
+  /** Called when a phrase has been recorded and sent off (tap-to-talk stops here). */
+  onPhraseEnd?: () => void
+}
+
+const asDataUrl = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as string)
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+
+/** Save one phrase as a test clip. Only the dev server has this endpoint. */
+async function saveClip(
+  wav: Blob,
+  transcript: string,
+  ignored: boolean,
+  settings: SpeechSettings,
+  context: ClipContext | undefined,
+) {
+  // Never write an API key into a file (JSON leaves out undefined).
+  const safeSettings = { ...settings, apiKey: undefined }
+  const res = await fetch('/__eval/clip', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      wav: await asDataUrl(wav),
+      transcript,
+      ignored,
+      settings: safeSettings,
+      activeField: context?.activeField ?? null,
+      valuesBefore: context?.values ?? null,
+    }),
+  })
+  if (!res.ok) throw new Error(`the dev server replied ${res.status}. Is this \`npm run dev\`?`)
+}
+
 type Stage = 'idle' | 'loading' | 'listening'
 
 export function useSpeechRecognition(
   onFinal: (text: string) => void,
   settings: SpeechSettings,
+  options: SpeechOptions = {},
 ) {
   const supported =
     typeof window !== 'undefined' &&
@@ -127,6 +171,10 @@ export function useSpeechRecognition(
 
   const [stage, setStage] = useState<Stage>('idle')
   const [interim, setInterim] = useState('')
+  // True while a phrase is being recorded (someone is talking).
+  const [speaking, setSpeaking] = useState(false)
+  // True when the browser won't start audio until the page is clicked.
+  const [needsGesture, setNeedsGesture] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(0)
   const [engine] = useState(() => createTranscriber(settings))
@@ -137,9 +185,17 @@ export function useSpeechRecognition(
   const [debugClips, setDebugClips] = useState<DebugClip[]>([])
   const nextClipId = useRef(0)
   const stopAudio = useRef<(() => void) | null>(null)
+  const starting = useRef(false)
+  // Goes up on every start and stop. A start() still waiting for the mic
+  // or the model checks it, and gives up if the mic was turned off meanwhile.
+  const session = useRef(0)
   const onFinalRef = useRef(onFinal)
+  const optionsRef = useRef(options)
+  const settingsRef = useRef(settings)
   useEffect(() => {
     onFinalRef.current = onFinal
+    optionsRef.current = options
+    settingsRef.current = settings
   })
 
   const loadModel = useCallback(() => engine.prepare(), [engine])
@@ -149,8 +205,17 @@ export function useSpeechRecognition(
       setPending((n) => n + 1)
       try {
         const audio = await to16k(concat(chunks), rate)
+        // Settings as they are when the phrase is sent, saved with the clip.
+        const sentWith = settingsRef.current
         const text = (await engine.transcribe(audio)).trim()
         const ignored = isNoise(text)
+        const { saveClips, getContext } = optionsRef.current
+        // DEV is false in production builds, which drops this code entirely.
+        if (import.meta.env.DEV && DEBUG && saveClips) {
+          saveClip(encodeWav(audio), text, ignored, sentWith, getContext?.()).catch((err) =>
+            setError(`Couldn't save the test clip: ${message(err)}`),
+          )
+        }
         if (DEBUG) {
           const clip: DebugClip = {
             id: nextClipId.current++,
@@ -167,6 +232,8 @@ export function useSpeechRecognition(
             return next.slice(0, MAX_DEBUG_CLIPS)
           })
         }
+        // The server answered, so an earlier failure no longer applies.
+        setError(null)
         if (!ignored) onFinalRef.current(text)
       } catch (err) {
         setError(`Transcription failed: ${message(err)}`)
@@ -178,20 +245,42 @@ export function useSpeechRecognition(
   )
 
   const stop = useCallback(() => {
+    // Cancels a start() that's still loading, and lets the mic be
+    // turned on again straight away.
+    session.current++
+    starting.current = false
     stopAudio.current?.()
     stopAudio.current = null
     setStage('idle')
     setInterim('')
+    setSpeaking(false)
   }, [])
 
   const start = useCallback(async () => {
-    if (!supported) return
+    // Already on or starting (e.g. hands-free mode started it).
+    if (!supported || stopAudio.current || starting.current) return
+    starting.current = true
+    const id = ++session.current
+    const cancelled = () => session.current !== id
     setError(null)
     setStage('loading')
 
+    // Everything opened so far, released if starting fails or is cancelled.
+    let openStream: MediaStream | null = null
+    let openCtx: AudioContext | null = null
+    let removeGestureListeners = () => {}
+    const release = () => {
+      removeGestureListeners()
+      setNeedsGesture(false)
+      openStream?.getTracks().forEach((t) => t.stop())
+      void openCtx?.close()
+    }
+
     try {
       // Ask for the mic and check the speech server at the same time.
-      const [stream] = await Promise.all([
+      // Wait for both, so a mic granted after the server check failed
+      // is still released.
+      const [mic, server] = await Promise.allSettled([
         navigator.mediaDevices
           .getUserMedia({
             audio: {
@@ -210,13 +299,43 @@ export function useSpeechRecognition(
           }),
         loadModel(),
       ])
+      if (mic.status === 'fulfilled') openStream = mic.value
+      if (mic.status === 'rejected') throw mic.reason
+      if (server.status === 'rejected') throw server.reason
+      const stream = mic.value
+      if (cancelled()) return release()
 
       const ctx = new AudioContext()
+      openCtx = ctx
+      // Browsers may keep audio paused until the user clicks or types on
+      // the page, e.g. when hands-free mode starts the mic on page load.
+      // Wait for that, rather than listening to silence.
+      if (ctx.state === 'suspended') {
+        await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 300))])
+        if (cancelled()) return release()
+      }
+      if (ctx.state === 'suspended') {
+        setNeedsGesture(true)
+        const resume = () => {
+          void ctx.resume().then(() => setNeedsGesture(false))
+          removeGestureListeners()
+        }
+        window.addEventListener('pointerdown', resume)
+        window.addEventListener('keydown', resume)
+        removeGestureListeners = () => {
+          window.removeEventListener('pointerdown', resume)
+          window.removeEventListener('keydown', resume)
+        }
+      }
       const url = URL.createObjectURL(
         new Blob([RECORDER_WORKLET], { type: 'application/javascript' }),
       )
-      await ctx.audioWorklet.addModule(url)
-      URL.revokeObjectURL(url)
+      try {
+        await ctx.audioWorklet.addModule(url)
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+      if (cancelled()) return release()
 
       const source = ctx.createMediaStreamSource(stream)
       const node = new AudioWorkletNode(ctx, 'recorder')
@@ -234,9 +353,13 @@ export function useSpeechRecognition(
       let phraseMs = 0
 
       const flush = () => {
-        if (speechMs >= MIN_SPEECH_MS) void transcribe(phrase, rate)
+        const sent = speechMs >= MIN_SPEECH_MS
+        if (sent) void transcribe(phrase, rate)
         phrase = []
         speechMs = silenceMs = phraseMs = 0
+        setSpeaking(false)
+        // After this audio callback, so a stop() it triggers doesn't run inside it.
+        if (sent) setTimeout(() => optionsRef.current.onPhraseEnd?.(), 0)
       }
 
       node.port.onmessage = (e: MessageEvent<Float32Array>) => {
@@ -260,6 +383,7 @@ export function useSpeechRecognition(
           }
           phrase = preRoll
           preRoll = []
+          setSpeaking(true)
           setInterim('Hearing you…')
         }
 
@@ -284,16 +408,22 @@ export function useSpeechRecognition(
         node.port.onmessage = null
         source.disconnect()
         node.disconnect()
-        stream.getTracks().forEach((t) => t.stop())
-        void ctx.close()
+        release()
       }
 
       setStage('listening')
       setInterim('')
     } catch (err) {
-      setError(message(err))
-      setStage('idle')
-      setInterim('')
+      release()
+      // A cancelled start's error is stale: the mic was turned off anyway.
+      if (!cancelled()) {
+        setError(message(err))
+        setStage('idle')
+        setInterim('')
+      }
+    } finally {
+      // A stop() meanwhile has already reset this for the next start().
+      if (!cancelled()) starting.current = false
     }
   }, [supported, loadModel, transcribe])
 
@@ -307,10 +437,15 @@ export function useSpeechRecognition(
     return () => clearTimeout(timer)
   }, [supported, loadModel, engineId, serverUrl, model])
 
-  // Release the mic if the component unmounts.
+  // Release the mic if the component unmounts, including one still starting.
+  // (React's StrictMode unmounts and remounts once in development; resetting
+  // `starting` lets the remount's start() run.)
   useEffect(
     () => () => {
+      session.current++
+      starting.current = false
       stopAudio.current?.()
+      stopAudio.current = null
     },
     [],
   )
@@ -324,6 +459,10 @@ export function useSpeechRecognition(
     /** True from the click until the mic is off (includes model loading). */
     listening: stage !== 'idle',
     loading: stage === 'loading',
+    /** True while someone is talking and a phrase is being recorded. */
+    speaking,
+    /** The browser is waiting for a click or key press before audio can start. */
+    needsGesture,
     interim: interim || (transcribing ? 'Transcribing…' : ''),
     error,
     start,

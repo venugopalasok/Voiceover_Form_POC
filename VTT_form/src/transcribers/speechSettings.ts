@@ -32,46 +32,82 @@ export type SpeechSettings = {
   temperatureInc: number
   /** whisper.cpp: above this no-speech probability, a clip is silence. */
   noSpeechThreshold: number
+  /**
+   * whisper.cpp: translate speech in other languages (e.g. Malayalam) into
+   * English text, instead of writing it down in its own language. Needs a
+   * model trained to translate, like large-v3; Turbo isn't.
+   */
+  translate: boolean
+  /**
+   * What happens to the text before it fills the form (src/correction/):
+   * "off" uses the parser as is, "rules" adds rule-based fixes (Indian-
+   * English dictation, Malayalam, validation), "rules+llm" also asks a
+   * local LLM about phrases the rules couldn't handle.
+   */
+  correction: CorrectionMode
+  /** Ollama server for "rules+llm". Empty turns the LLM step off. */
+  llmUrl: string
+  /** Ollama model name, e.g. "qwen3:4b". */
+  llmModel: string
 }
 
-const env = import.meta.env
+export type CorrectionMode = 'off' | 'rules' | 'rules+llm'
+const CORRECTION_MODES: CorrectionMode[] = ['off', 'rules', 'rules+llm']
 
-const num = (value: string | undefined, fallback: number) => {
+// Vite's import.meta.env, or plain strings (from loadEnv) in scripts/eval.ts.
+type Env = Partial<Record<string, string | boolean | undefined>>
+
+const num = (value: unknown, fallback: number) => {
   const n = Number(value)
   return value !== undefined && value !== '' && Number.isFinite(n) ? n : fallback
 }
+const str = (value: unknown) => (typeof value === 'string' ? value : undefined)
 
 const WHISPER_CPP_URL = 'http://127.0.0.1:8080'
+const OLLAMA_URL = 'http://127.0.0.1:11434'
+export const DEFAULT_LLM_MODEL = 'qwen3:4b'
 const OPENAI_COMPATIBLE_URL = 'http://localhost:8000'
 
-const defaultPreset = findModel(env.VITE_SPEECH_MODEL) ?? MODELS[0]
-if (env.VITE_SPEECH_MODEL && !findModel(env.VITE_SPEECH_MODEL)) {
-  console.warn(
-    `VITE_SPEECH_MODEL="${env.VITE_SPEECH_MODEL}" isn't in src/transcribers/models.ts; using "${defaultPreset.id}".`,
-  )
+/** The default settings that VITE_* variables describe (see .env.example). */
+export function settingsFromEnv(env: Env): SpeechSettings {
+  const modelId = str(env.VITE_SPEECH_MODEL)
+  const preset = findModel(modelId) ?? MODELS[0]
+  if (modelId && !findModel(modelId)) {
+    console.warn(
+      `VITE_SPEECH_MODEL="${modelId}" isn't in src/transcribers/models.ts; using "${preset.id}".`,
+    )
+  }
+  return {
+    engine: preset.engine,
+    // VITE_WHISPER_URL is the older name for VITE_SPEECH_URL.
+    serverUrl:
+      str(env.VITE_SPEECH_URL) ||
+      str(env.VITE_WHISPER_URL) ||
+      preset.serverUrl ||
+      (preset.engine === 'whisper.cpp' ? WHISPER_CPP_URL : OPENAI_COMPATIBLE_URL),
+    model: preset.model,
+    apiKey: '',
+    language: str(env.VITE_WHISPER_LANGUAGE) ?? 'en',
+    // Kept short and free of example values so it can't leak them into
+    // transcripts.
+    prompt:
+      str(env.VITE_WHISPER_PROMPT) ??
+      'Dictating a personal details form: first name, last name, email address, phone number, date of birth, home address.',
+    beamSize: num(env.VITE_WHISPER_BEAM_SIZE, 5),
+    temperature: num(env.VITE_WHISPER_TEMPERATURE, 0),
+    temperatureInc: num(env.VITE_WHISPER_TEMPERATURE_INC, 0.2),
+    noSpeechThreshold: num(env.VITE_WHISPER_NO_SPEECH_THOLD, 0.6),
+    translate: env.VITE_WHISPER_TRANSLATE === 'true',
+    correction: CORRECTION_MODES.find((m) => m === env.VITE_CORRECTION) ?? 'rules+llm',
+    // The LLM runs on this computer, so a deployed site has none unless
+    // VITE_CORRECTION_LLM_URL names one. (Scripts have no DEV flag: local.)
+    llmUrl: str(env.VITE_CORRECTION_LLM_URL) ?? (env.DEV === false ? '' : OLLAMA_URL),
+    llmModel: str(env.VITE_CORRECTION_LLM_MODEL) || DEFAULT_LLM_MODEL,
+  }
 }
 
-export const DEFAULT_SETTINGS: SpeechSettings = {
-  engine: defaultPreset.engine,
-  // VITE_WHISPER_URL is the older name for VITE_SPEECH_URL.
-  serverUrl:
-    env.VITE_SPEECH_URL ||
-    env.VITE_WHISPER_URL ||
-    defaultPreset.serverUrl ||
-    (defaultPreset.engine === 'whisper.cpp' ? WHISPER_CPP_URL : OPENAI_COMPATIBLE_URL),
-  model: defaultPreset.model,
-  apiKey: '',
-  language: env.VITE_WHISPER_LANGUAGE ?? 'en',
-  // Kept short and free of example values so it can't leak them into
-  // transcripts.
-  prompt:
-    env.VITE_WHISPER_PROMPT ??
-    'Dictating a personal details form: first name, last name, email address, phone number, date of birth, home address.',
-  beamSize: num(env.VITE_WHISPER_BEAM_SIZE, 5),
-  temperature: num(env.VITE_WHISPER_TEMPERATURE, 0),
-  temperatureInc: num(env.VITE_WHISPER_TEMPERATURE_INC, 0.2),
-  noSpeechThreshold: num(env.VITE_WHISPER_NO_SPEECH_THOLD, 0.6),
-}
+// import.meta.env only exists under Vite; scripts/eval.ts passes its own.
+export const DEFAULT_SETTINGS: SpeechSettings = settingsFromEnv(import.meta.env ?? {})
 
 /** Switch to a model from models.ts, keeping the URL when it still applies. */
 export function applyPreset(settings: SpeechSettings, preset: ModelPreset): SpeechSettings {

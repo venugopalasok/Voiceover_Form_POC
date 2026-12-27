@@ -22,3 +22,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Speech test clips and eval results (they hold voices and personal details)
+eval/clips
+eval/results
+
+# Speech servers installed by npm run speech:setup, and their logs
+.speech

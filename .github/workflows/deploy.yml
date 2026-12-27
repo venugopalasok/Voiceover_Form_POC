@@ -52,11 +52,12 @@ jobs:
           VITE_WHISPER_TEMPERATURE: ${{ vars.VITE_WHISPER_TEMPERATURE }}
           VITE_WHISPER_TEMPERATURE_INC: ${{ vars.VITE_WHISPER_TEMPERATURE_INC }}
           VITE_WHISPER_NO_SPEECH_THOLD: ${{ vars.VITE_WHISPER_NO_SPEECH_THOLD }}
+          VITE_WHISPER_TRANSLATE: ${{ vars.VITE_WHISPER_TRANSLATE }}
         run: |
           : > .env.production.local
           for name in VITE_SPEECH_MODEL VITE_SPEECH_URL VITE_WHISPER_URL VITE_WHISPER_LANGUAGE VITE_WHISPER_PROMPT \
               VITE_WHISPER_BEAM_SIZE VITE_WHISPER_TEMPERATURE \
-              VITE_WHISPER_TEMPERATURE_INC VITE_WHISPER_NO_SPEECH_THOLD; do
+              VITE_WHISPER_TEMPERATURE_INC VITE_WHISPER_NO_SPEECH_THOLD VITE_WHISPER_TRANSLATE; do
             value="${!name}"
             if [ -n "$value" ]; then
               printf '%s=%s\n' "$name" "$value" >> .env.production.local

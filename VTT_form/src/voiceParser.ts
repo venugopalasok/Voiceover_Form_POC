@@ -52,7 +52,7 @@ const OWNER = '(?:(?:my|the|our|his|her|their)\\s+)?'
 // Each must be a whole word, or "is Ashok" would lose its "As" to "as",
 // "is Tom" its "To" to "to", and "is Isabel" its "Is" to "is".
 const CONNECTOR =
-  "(?:\\s*(?:(?:to be|should be|will be|needs to be|has to be|to|as|is|was|it's|equals|into|with)\\b|'s\\b|[=:,-]))*"
+  "(?:\\s*(?:(?:to be|should be|would be|will be|must be|needs to be|has to be|to|as|is|was|it's|equals|into|with)\\b|'s\\b|[=:,-]))*"
 const TAIL = '[\\s.,!?]*(?:please|thanks|thank you)?[\\s.,!?]*$'
 
 /*

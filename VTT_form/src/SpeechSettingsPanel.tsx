@@ -3,6 +3,7 @@ import {
   DEFAULT_SETTINGS,
   applyPreset,
   currentPreset,
+  type CorrectionMode,
   type SpeechSettings,
 } from './transcribers/speechSettings'
 
@@ -33,10 +34,13 @@ const ENGINE_LABELS: Record<EngineId, string> = {
 type Props = {
   settings: SpeechSettings
   onChange: (settings: SpeechSettings) => void
+  /** Save each phrase to eval/clips (dev server only). */
+  saveClips: boolean
+  onSaveClipsChange: (on: boolean) => void
 }
 
 /** Live editor for the speech model and its settings. Changes apply to the next phrase. */
-export function SpeechSettingsPanel({ settings, onChange }: Props) {
+export function SpeechSettingsPanel({ settings, onChange, saveClips, onSaveClipsChange }: Props) {
   const set = <K extends keyof SpeechSettings>(key: K, value: SpeechSettings[K]) =>
     onChange({ ...settings, [key]: value })
 
@@ -154,6 +158,24 @@ export function SpeechSettingsPanel({ settings, onChange }: Props) {
           <span className="hint">e.g. en. Leave empty to auto-detect.</span>
         </div>
 
+        {whisperCpp && (
+          <div className="field">
+            <label htmlFor="ss-translate">
+              <input
+                id="ss-translate"
+                type="checkbox"
+                checked={settings.translate}
+                onChange={(e) => set('translate', e.target.checked)}
+              />{' '}
+              Translate to English
+            </label>
+            <span className="hint">
+              Speech in other languages, like Malayalam, comes out in English.
+              Needs large-v3; Turbo can't translate.
+            </span>
+          </div>
+        )}
+
         {NUMBER_FIELDS.filter((f) => whisperCpp || !f.whisperCppOnly).map((f) => (
           <div className="field" key={f.key}>
             <label htmlFor={`ss-${f.key}`}>{f.label}</label>
@@ -186,6 +208,65 @@ export function SpeechSettingsPanel({ settings, onChange }: Props) {
             to be spelled the same way in transcripts.
           </span>
         </div>
+
+        <div className="field">
+          <label htmlFor="ss-correction">Text correction</label>
+          <select
+            id="ss-correction"
+            value={settings.correction}
+            onChange={(e) => set('correction', e.target.value as CorrectionMode)}
+          >
+            <option value="off">Off: parser only</option>
+            <option value="rules">Rules</option>
+            <option value="rules+llm">Rules + local LLM</option>
+          </select>
+          <span className="hint">
+            Rules fix "at the rate", Malayalam words and numbers, and check values. The LLM
+            (Ollama, on this computer) is asked only about phrases the rules couldn't place.
+          </span>
+        </div>
+
+        {settings.correction === 'rules+llm' && (
+          <>
+            <div className="field">
+              <label htmlFor="ss-llm-model">LLM model</label>
+              <input
+                id="ss-llm-model"
+                value={settings.llmModel}
+                onChange={(e) => set('llmModel', e.target.value)}
+              />
+              <span className="hint">An Ollama model, e.g. qwen3:4b or gemma3:4b (ollama pull first).</span>
+            </div>
+            <div className="field">
+              <label htmlFor="ss-llm-url">LLM server URL</label>
+              <input
+                id="ss-llm-url"
+                value={settings.llmUrl}
+                onChange={(e) => set('llmUrl', e.target.value)}
+                placeholder="http://127.0.0.1:11434"
+              />
+              <span className="hint">Empty turns the LLM step off.</span>
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="field full">
+        <label htmlFor="ss-save-clips">
+          <input
+            id="ss-save-clips"
+            type="checkbox"
+            checked={saveClips}
+            disabled={!import.meta.env.DEV}
+            onChange={(e) => onSaveClipsChange(e.target.checked)}
+          />{' '}
+          Save clips for testing
+        </label>
+        <span className="hint">
+          {import.meta.env.DEV
+            ? 'Saves each phrase and its transcript to eval/clips, to label and score with npm run eval. Use made-up details: the files hold your voice.'
+            : 'Only available when running npm run dev.'}
+        </span>
       </div>
 
       <div className="actions">
