@@ -103,7 +103,8 @@ export async function correctPhrase(
   const suggestions: CorrectionResult['suggestions'] = {}
   const checkNames = async (fields: FieldName[]) => {
     const names = fields.filter((f) => isNameField(f) && values[f])
-    if (!names.length || SPELLED.test(text)) return
+    // An edit ("change ashok to asok") is what the speaker asked for: keep it.
+    if (!names.length || SPELLED.test(text) || r.command === 'edit') return
     const data = await loadNameData()
     for (const f of names) {
       const c = checkName(values[f], f, data)
@@ -198,7 +199,7 @@ export async function correctPhrase(
   }
 
   // Spell the email like the names already given, unless it was spelled out.
-  if (changed.includes('email') && !SPELLED.test(text)) {
+  if (changed.includes('email') && !SPELLED.test(text) && r.command !== 'edit') {
     const names = [values.firstName, values.lastName]
     const matched = matchEmailToNames(addNameWordsToEmail(values.email, text, names), names)
     if (matched !== values.email) {

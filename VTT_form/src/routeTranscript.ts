@@ -1,4 +1,5 @@
 import { FIELDS, labelOf, type PersonDetails } from './fields'
+import { applyEdit, clearedFields } from './voiceEdits'
 import {
   extractFields,
   isFiller,
@@ -30,7 +31,7 @@ export type RouteResult = {
   command: VoiceCommand | null
 }
 
-export type VoiceCommand = 'next' | 'back' | 'clear' | 'undo'
+export type VoiceCommand = 'next' | 'back' | 'clear' | 'undo' | 'edit'
 
 // Whole-phrase commands, after punctuation and filler around them are gone.
 const COMMANDS: [VoiceCommand, RegExp][] = [
@@ -137,6 +138,33 @@ export function routeTranscript(
     return result(`Cleared ${labelOf(field)}`)
   }
   if (command === 'undo') return result(null)
+
+  // "clear the email": empty a named field and move voice input there.
+  const toClear = clearedFields(text)
+  if (toClear) {
+    command = 'clear'
+    field = toClear[0]
+    const filled = toClear.filter((f) => values[f])
+    for (const f of filled) {
+      values[f] = ''
+      changed.push(f)
+    }
+    const labels = toClear.map(labelOf).join(' and ')
+    return result(filled.length ? `Cleared ${labels}` : `${labels} ${toClear.length > 1 ? 'are' : 'is'} already empty.`)
+  }
+
+  // "remove the h from ashok", "change ashok to asok": fix what's there
+  // rather than dictating the request into the field.
+  const edit = applyEdit(text, values, here())
+  if (edit) {
+    command = 'edit'
+    if (edit.field) field = edit.field
+    if (edit.field && edit.value !== null) {
+      values[edit.field] = edit.value
+      changed.push(edit.field)
+    }
+    return result(edit.message)
+  }
 
   /** Clean up a spoken value and put it in the field. Returns a summary, or null on failure. */
   const applyValue = (f: FieldName, spoken: string, append = false) => {

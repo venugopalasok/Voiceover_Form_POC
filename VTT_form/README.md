@@ -38,7 +38,17 @@ until you move on:
 | "back", "previous" | Go to the previous field |
 | "my email is…", "phone number" | Jump to that field and stay there. A value said with it replaces what's there |
 | "clear that", "delete it" | Empty the field |
+| "clear the email", "delete my phone number", "start the address over", ഇമെയിൽ മായ്ക്കുക | Empty that field and move voice input there. "clear my name" empties both name fields |
 | "undo", "scratch that" | Take back the last change |
+| "remove the h from ashok", "delete the h" | Remove a letter: venugopal**ashok**@… → venugopal**asok**@… |
+| "change ashok to asok", "it's asok, not ashok" | Replace a word or part of the email. "replace ashok with A-S-O-K" works too |
+| "add an h after as", "add a k at the end" | Add a letter |
+| "remove gopal", "remove the last letter" | Remove a word, or the last letter (in an email, the last one before @) |
+
+An edit goes to the field voice input is on. If the word isn't there, it
+goes to the one other field that has it. Add "in my email" or "in the last
+name" to pick the field. An edit is kept as said: the name and email
+checks below don't change it back.
 
 Clicking into a field moves voice input there too. Names and addresses
 are added with a space. Email and phone pieces are joined: "venu", then

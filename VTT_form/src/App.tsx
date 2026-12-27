@@ -85,10 +85,17 @@ function App() {
     })
   }
 
-  // Keep the field voice moved to on screen.
+  // Keep the field voice moved to on screen. If the cursor is in another
+  // field, move it along, so typing and speech go to the same place. (With
+  // no field focused, focus isn't taken, so a phone keyboard stays down.)
   useEffect(() => {
+    const el = inputs.current.get(voiceField)
+    if (!el) return
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    inputs.current.get(voiceField)?.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' })
+    el.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' })
+    const focused = document.activeElement
+    const inForm = [...inputs.current.values()].some((input) => input === focused)
+    if (inForm && focused !== el) el.focus({ preventScroll: true })
   }, [voiceField])
 
   /** "undo": put back whatever the last voice change replaced. */
@@ -291,7 +298,8 @@ function App() {
                   Listening{speech.engineLabel && ` (${speech.engineLabel})`}… just
                   start talking. What you say goes into the highlighted field until you say
                   "next" or "back", or name a field ("my email is…"). Say "clear that" or
-                  "undo" to fix a mistake, or spell a name: "Ashok, A-S-H-O-K".
+                  "undo" to fix a mistake, edit it ("remove the h from ashok", "change ashok to asok"), or
+                  spell a name: "Ashok, A-S-H-O-K".
                 </p>
               )
             ))}
