@@ -117,6 +117,8 @@ export type SpeechOptions = {
    */
   saveClips?: boolean
   getContext?: () => ClipContext
+  /** Called when a phrase has been recorded and sent off (tap-to-talk stops here). */
+  onPhraseEnd?: () => void
 }
 
 const asDataUrl = (blob: Blob) =>
@@ -351,10 +353,13 @@ export function useSpeechRecognition(
       let phraseMs = 0
 
       const flush = () => {
-        if (speechMs >= MIN_SPEECH_MS) void transcribe(phrase, rate)
+        const sent = speechMs >= MIN_SPEECH_MS
+        if (sent) void transcribe(phrase, rate)
         phrase = []
         speechMs = silenceMs = phraseMs = 0
         setSpeaking(false)
+        // After this audio callback, so a stop() it triggers doesn't run inside it.
+        if (sent) setTimeout(() => optionsRef.current.onPhraseEnd?.(), 0)
       }
 
       node.port.onmessage = (e: MessageEvent<Float32Array>) => {

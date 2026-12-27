@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type PointerEvent,
+  type SubmitEvent,
+} from 'react'
 import './App.css'
 import { useSpeechRecognition } from './useSpeechRecognition'
 import type { FieldName } from './voiceParser'
@@ -25,6 +32,23 @@ function validate(values: PersonDetails): Partial<Record<FieldName, string>> {
     errors.phone = 'Enter a valid phone number'
   }
   return errors
+}
+
+type MicMode = 'always' | 'tap'
+const MIC_MODE_KEY = 'vtt.micMode'
+function loadMicMode(): MicMode {
+  try {
+    return localStorage.getItem(MIC_MODE_KEY) === 'tap' ? 'tap' : 'always'
+  } catch {
+    return 'always'
+  }
+}
+function saveMicMode(mode: MicMode) {
+  try {
+    localStorage.setItem(MIC_MODE_KEY, mode)
+  } catch {
+    // Private mode etc.: it just won't be remembered.
+  }
 }
 
 function App() {
@@ -178,23 +202,33 @@ function App() {
     void prepareCorrection({ correction, llmUrl, llmModel })
   }, [correction, llmUrl, llmModel])
 
+  // The mic switch: "always" listens from page load; "tap" listens for one
+  // phrase each time the mic is tapped. Remembered in this browser.
+  const [micMode, setMicModeState] = useState<MicMode>(loadMicMode)
+  const micModeRef = useRef(micMode)
+
   // ?debug only: save each phrase's audio to eval/clips for scripts/eval.ts.
   const [saveClips, setSaveClips] = useState(false)
   const speech = useSpeechRecognition(handleTranscript, speechSettings, {
     saveClips,
     // The form as it was before the phrase, saved with the clip.
     getContext: () => ({ activeField: voiceFieldRef.current, values: valuesRef.current }),
+    // Tap to talk: the mic goes off once the phrase is in.
+    onPhraseEnd: () => {
+      if (micModeRef.current === 'tap') speech.stop()
+    },
   })
   const listening = speech.listening
   const { start: startListening, supported: micSupported } = speech
 
-  // Listen from page load. Phrases are picked up whenever you talk; the
-  // mic button lights up only while you're speaking.
+  // Always on: listen from page load. Phrases are picked up whenever you
+  // talk; the mic button lights up only while you're speaking.
   useEffect(() => {
-    if (micSupported) void startListening()
+    if (micSupported && micModeRef.current === 'always') void startListening()
   }, [micSupported, startListening])
 
-  // The mic button pauses and resumes listening.
+  // Always on: the mic button pauses and resumes. Tap to talk: it starts
+  // listening for a phrase, and a second tap stops early.
   const toggleListening = () => {
     if (listening) {
       speech.stop()
@@ -203,7 +237,53 @@ function App() {
       void speech.start()
     }
   }
-  const micLabel = listening ? 'Pause voice input' : 'Resume voice input'
+  const micLabel =
+    micMode === 'tap'
+      ? listening
+        ? 'Stop listening'
+        : 'Tap to talk'
+      : listening
+        ? 'Pause voice input'
+        : 'Resume voice input'
+
+  // Dragging the mic along its track. `drag` is the offset while dragging.
+  const SLIDE_PX = 30
+  const [drag, setDrag] = useState<number | null>(null)
+  const dragStart = useRef<{ x: number; from: number } | null>(null)
+  const dragged = useRef(false)
+  const onThumbDown = (e: PointerEvent<HTMLButtonElement>) => {
+    if (!speech.supported) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragStart.current = { x: e.clientX, from: micMode === 'always' ? SLIDE_PX : 0 }
+    dragged.current = false
+  }
+  const onThumbMove = (e: PointerEvent<HTMLButtonElement>) => {
+    const start = dragStart.current
+    if (!start) return
+    const dx = e.clientX - start.x
+    if (!dragged.current && Math.abs(dx) < 6) return // a click, not a drag
+    dragged.current = true
+    // Where the mic is along the track, 0 (left) to SLIDE_PX (right).
+    setDrag(Math.min(SLIDE_PX, Math.max(0, start.from + dx)))
+  }
+  const onThumbUp = (e: PointerEvent<HTMLButtonElement>) => {
+    const start = dragStart.current
+    dragStart.current = null
+    setDrag(null)
+    if (!start || !dragged.current) return
+    const pos = start.from + (e.clientX - start.x)
+    setMicMode(pos > SLIDE_PX / 2 ? 'always' : 'tap')
+  }
+
+  const setMicMode = (mode: MicMode) => {
+    if (mode === micModeRef.current) return
+    micModeRef.current = mode
+    setMicModeState(mode)
+    saveMicMode(mode)
+    // Right: listen all the time. Left: off until the mic is tapped.
+    if (mode === 'always') void speech.start()
+    else speech.stop()
+  }
 
   const handleChange = (
     e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
@@ -243,35 +323,88 @@ function App() {
       <form className="details-form" onSubmit={handleSubmit} noValidate>
         <div className="form-header">
           <h1>Your details</h1>
-          <button
-            type="button"
-            className={`mic-button ${listening ? '' : 'paused'} ${speech.speaking ? 'speaking' : ''}`}
-            onClick={toggleListening}
-            // Keep focus in the field you were typing in, so dictation goes there.
-            onMouseDown={(e) => e.preventDefault()}
-            disabled={!speech.supported}
-            aria-pressed={!listening}
-            aria-label={micLabel}
-            title={speech.supported ? micLabel : (speech.unsupportedReason ?? undefined)}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="20"
-              height="20"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+          <div className="mic-controls">
+            <span className="mic-mode-label" aria-hidden="true">
+              {micMode === 'always' ? 'Always on' : 'Tap to talk'}
+            </span>
+            {/* One control: slide the mic right for always on, left for tap
+                to talk; click it to pause/resume or to talk. */}
+            <div
+              className={`mic-slider ${micMode === 'always' ? 'always' : 'tap'}`}
+              // Clicking the empty side of the track slides the mic there.
+              onPointerDown={(e) => {
+                if (e.target !== e.currentTarget || !speech.supported) return
+                e.preventDefault()
+                const { left, width } = e.currentTarget.getBoundingClientRect()
+                setMicMode(e.clientX > left + width / 2 ? 'always' : 'tap')
+              }}
             >
-              <rect x="9" y="2" width="6" height="12" rx="3" />
-              <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-              <line x1="12" y1="18" x2="12" y2="22" />
-              <line x1="8" y1="22" x2="16" y2="22" />
-              {!listening && <line x1="3" y1="3" x2="21" y2="21" />}
-            </svg>
-          </button>
+              <button
+                type="button"
+                className={[
+                  'mic-button',
+                  // Off is normal in tap to talk; only "always on" looks paused.
+                  !listening && micMode === 'always' && 'paused',
+                  listening && micMode === 'tap' && 'live',
+                  speech.speaking && 'speaking',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                style={drag === null ? undefined : { transform: `translateX(${drag}px)`, transition: 'none' }}
+                onPointerDown={onThumbDown}
+                onPointerMove={onThumbMove}
+                onPointerUp={onThumbUp}
+                onPointerCancel={() => setDrag(null)}
+                onClick={(e) => {
+                  // A drag already did its job; keyboard and plain clicks toggle.
+                  if (dragged.current) {
+                    dragged.current = false
+                    e.preventDefault()
+                    return
+                  }
+                  toggleListening()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight' && micMode !== 'always') {
+                    e.preventDefault()
+                    setMicMode('always')
+                  } else if (e.key === 'ArrowLeft' && micMode !== 'tap') {
+                    e.preventDefault()
+                    setMicMode('tap')
+                  }
+                }}
+                // Keep focus in the field you were typing in, so dictation goes there.
+                onMouseDown={(e) => e.preventDefault()}
+                disabled={!speech.supported}
+                aria-pressed={micMode === 'always' ? !listening : listening}
+                aria-label={`${micLabel}. ${micMode === 'always' ? 'Always on' : 'Tap to talk'}: use the arrow keys to switch.`}
+                aria-keyshortcuts="ArrowLeft ArrowRight"
+                title={
+                  speech.supported
+                    ? `${micLabel}. Slide ${micMode === 'always' ? 'left for tap to talk' : 'right to keep the mic on'}.`
+                    : (speech.unsupportedReason ?? undefined)
+                }
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="15"
+                  height="15"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="9" y="2" width="6" height="12" rx="3" />
+                  <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+                  <line x1="12" y1="18" x2="12" y2="22" />
+                  <line x1="8" y1="22" x2="16" y2="22" />
+                  {!listening && micMode === 'always' && <line x1="3" y1="3" x2="21" y2="21" />}
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="voice-status" aria-live="polite">
@@ -304,7 +437,11 @@ function App() {
               )
             ))}
           {speech.supported && !listening && !speech.error && (
-            <p className="hint">Voice input is paused. Click the mic to resume.</p>
+            <p className="hint">
+              {micMode === 'tap'
+                ? 'Tap the mic, then say one thing. It stops by itself when you pause.'
+                : 'Voice input is paused. Click the mic to resume.'}
+            </p>
           )}
           {lastHeard &&
             (speech.debug ? (

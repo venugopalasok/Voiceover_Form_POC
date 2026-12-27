@@ -28,6 +28,15 @@ npm run dev            # starts the app and the speech servers
 
 ## Filling in the form by voice
 
+The mic button is also a slider. Drag it (or press the arrow keys, or
+click the empty side of its track) to pick how it listens. The choice is
+remembered in the browser:
+- **Always on** (right, purple track): listens from page load. Clicking
+  the mic pauses and resumes.
+- **Tap to talk** (left, grey track): the mic is off until you click it,
+  then takes one phrase and turns off when you pause. Click again to stop
+  early.
+
 Voice input is always on one field, which glows and has a **Listening**
 tag. It starts on the first field. What you say is added to that field
 until you move on:
