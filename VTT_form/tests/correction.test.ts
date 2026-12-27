@@ -386,3 +386,28 @@ describe('email spelled like the names given', () => {
     assert.equal(r.values.email, 'venugopal@gmail.com')
   })
 })
+
+describe('Manglish particles after a value', () => {
+  const first = async (text: string, on: FieldName | null = 'firstName') =>
+    (await correctPhrase(text, EMPTY, on, RULES)).values
+  it('drops "enn aan", "ennanu" and the like', async () => {
+    for (const t of ['Ashok enn aan', 'Ashok enn aan.', 'Ashok ennanu', 'Ashok Ennaanu.', 'Ashok aanu', 'Ashok ennu vilikkum']) {
+      assert.equal((await first(t)).firstName, 'Ashok', t)
+    }
+  })
+  it('drops them in Malayalam script too', async () => {
+    assert.equal((await first('Ashok എന്ന് ആണ്')).firstName, 'Ashok')
+    assert.equal((await first('എന്റെ പേര് അശോക് എന്നാണ്', null)).firstName, 'Ashok')
+  })
+  it('drops them between fields', async () => {
+    const v = await first('my name is Ashok ennanu, my email is ashok at gmail dot com', null)
+    assert.equal(v.firstName, 'Ashok')
+    assert.equal(v.email, 'ashok@gmail.com')
+    assert.equal((await first('my last name is Pillai enn aan', null)).lastName, 'Pillai')
+  })
+  it('keeps the name Anu, and fills nothing for particles alone', async () => {
+    assert.equal((await first('Anu')).firstName, 'Anu')
+    assert.equal((await first('Venu Anu')).firstName, 'Venu Anu')
+    assert.equal((await first('enn aan')).firstName, '')
+  })
+})

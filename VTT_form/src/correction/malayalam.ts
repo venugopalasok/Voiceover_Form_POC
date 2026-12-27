@@ -36,6 +36,12 @@ const WORDS: [string[], string][] = [
   [['ഞാൻ', 'ഞാന്‍'], "I'm"],
   [['മാറ്റുക', 'മാറ്റണം', 'മാറ്റൂ'], 'change'],
   [['ആക്കുക', 'ആക്കണം', 'ആക്കൂ'], 'to'],
+  // "Ashok എന്ന് ആണ്" = "it's Ashok": turned into the Manglish particles
+  // that stripParticles() removes.
+  [['എന്നാണ്', 'എന്നാണു', 'എന്നാ'], 'ennanu'],
+  [['എന്ന്', 'എന്നു', 'എന്ന'], 'ennu'],
+  [['വിളിക്കും', 'വിളിക്കുന്നു'], 'vilikkum'],
+  [['പറയും', 'പറയുന്നു'], 'parayum'],
   // Voice commands (routeTranscript.ts).
   [['അടുത്തത്', 'അടുത്തതു', 'അടുത്ത', 'നെക്സ്റ്റ്'], 'next'],
   [['ഫീൽഡ്'], 'field'],
@@ -127,6 +133,64 @@ const MANGLISH: Record<string, string> = {
 }
 const MANGLISH_MARKER = /\b(?:ente|ende|njan|njaan)\b/i
 
+// Manglish quoting words after a value: "Ashok enn aan", "Ashok ennanu",
+// "Venu ennu vilikkum" all mean "it's Ashok" / "called Venu".
+const QUOTE = new Set(
+  'en enn ennu enu enna ena ennan ennaan ennanu ennaanu enanu ennano ennaa ennum'.split(' '),
+)
+// Words that can follow it: "is", "(they) call", "(they) say".
+const AFTER_QUOTE = new Set(
+  'aan aanu anu aa ann aane aanallo is vilikkum vilikunnu vilikkunnu parayum parayunnu'.split(' '),
+)
+// "is" on its own after a value: "Ashok aanu". Not "anu", which is a name.
+const TRAILING_IS = new Set('aan aanu aane aanallo'.split(' '))
+
+/**
+ * Drop Manglish particles that follow a value, so they don't become part
+ * of it: "Ashok enn aan" → "Ashok", "my name is Ashok ennanu, …" → "my
+ * name is Ashok, …". A particle at the very start is left alone.
+ */
+export function stripParticles(text: string): string {
+  const parts = text.split(/(\s+|[,.!?;:]+)/).filter((p) => p !== '')
+  const isWord = (p: string | undefined) => !!p && /\S/.test(p) && !/^[,.!?;:]+$/.test(p)
+  const words = parts.filter(isWord).map((w) => w.toLowerCase())
+  // Nothing but particles ("enn aan"): nothing was said. "Anu" alone is a name.
+  const particle = (w: string) => QUOTE.has(w) || AFTER_QUOTE.has(w)
+  if (words.length && words.every(particle) && words.some((w) => w !== 'anu')) return ''
+
+  const out: string[] = []
+  let afterWord = false
+  let quoted = false
+  parts.forEach((part, i) => {
+    if (!isWord(part)) {
+      if (/[,.!?;:]/.test(part)) {
+        quoted = false
+        afterWord = false
+      }
+      out.push(part)
+      return
+    }
+    const w = part.toLowerCase()
+    // Last word of the phrase, or of a clause ("Ashok aanu, …").
+    const rest = parts.slice(i + 1)
+    const ends = !rest.some(isWord) || /[,.!?;:]/.test(rest.find((p) => !/^\s+$/.test(p)) ?? '')
+    if (afterWord && QUOTE.has(w)) {
+      quoted = true
+      return
+    }
+    if (quoted && AFTER_QUOTE.has(w)) return
+    if (afterWord && !quoted && TRAILING_IS.has(w) && ends) return
+    quoted = false
+    afterWord = true
+    out.push(part)
+  })
+  return out
+    .join('')
+    .replace(/\s+([,.!?;:])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 /* -------------------------------------------------------- transliteration */
 
 const VOWELS: Record<string, string> = {
@@ -210,7 +274,7 @@ export function readMalayalam(text: string): { text: string; transliterated: str
   if (MANGLISH_MARKER.test(out)) {
     out = out.replace(/\b[a-z]+\b/gi, (w) => MANGLISH[w.toLowerCase()] ?? w)
   }
-  if (!hasMalayalam(out)) return { text: out, transliterated: [] }
+  if (!hasMalayalam(out)) return { text: stripParticles(out), transliterated: [] }
   out = out.replace(PHRASE_RE, (m) => ` ${PHRASE_MAP.get(m)!} `)
   // Whatever Malayalam is left is names and places.
   const transliterated: string[] = []
@@ -224,7 +288,7 @@ export function readMalayalam(text: string): { text: string; transliterated: str
     .replace(/\s+([,.!?])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim()
-  return { text: tidy, transliterated }
+  return { text: stripParticles(tidy), transliterated }
 }
 
 export const fromMalayalam = (text: string) => readMalayalam(text).text

@@ -112,7 +112,9 @@ Whisper wrote:
 1. **Malayalam** (`malayalam.ts`): field words, numbers and months become
    English, and names are transliterated (വേണു → Venu). This lets
    Malayalam be transcribed rather than translated, since translation
-   rewrites names and emails.
+   rewrites names and emails. Words like "enn aan", "ennanu" or
+   എന്നാണ് after a value ("Ashok enn aan" = "it's Ashok") are dropped, so
+   they don't become part of the name.
 2. **Rules** (`normalize.ts`): "at the rate" → @, "g mail" → gmail, letter
    names in spellings ("double you" → W), and numbers said in pairs
    ("ninety eight forty seven" → 9847).
