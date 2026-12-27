@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import react from '@vitejs/plugin-react'
-import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from 'vite'
 import { startSpeechServers, type SpeechServers } from './scripts/speechServers.ts'
 
 const MAX_BODY_BYTES = 20 * 1024 * 1024
@@ -85,10 +85,28 @@ function speechServers(): Plugin {
   }
 }
 
+/**
+ * `npm run demo` (scripts/demo.ts): the page reaches the speech servers
+ * through its own address, so one tunnel serves phones and other laptops.
+ * Host and Origin are set to the server's own address: Ollama refuses others.
+ */
+const toLocal = (target: string, prefix: string): ProxyOptions => ({
+  target,
+  changeOrigin: true,
+  rewrite: (path) => path.slice(prefix.length) || '/',
+  headers: { origin: target },
+})
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), saveEvalClips(), speechServers()],
+  // Also used by `vite preview`, which is what the demo tunnel serves.
   server: {
+    proxy: {
+      '/whisper': toLocal('http://127.0.0.1:8080', '/whisper'),
+      '/ollama': toLocal('http://127.0.0.1:11434', '/ollama'),
+    },
+    allowedHosts: ['.trycloudflare.com'],
     // Speech server installs and logs (thousands of files), and saved test
     // clips: nothing the app imports, so don't watch them.
     watch: { ignored: ['**/.speech/**', '**/eval/**'] },

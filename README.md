@@ -26,6 +26,21 @@ npm run dev            # starts the app and the speech servers
 - `SPEECH_SERVERS=whisper npm run dev` starts only whisper.cpp, and
   `SPEECH_SERVERS=off` starts none.
 
+## Showing it on another device
+
+```sh
+npm run demo
+```
+
+This builds the code you have checked out, serves it, and opens a
+Cloudflare quick tunnel (`brew install cloudflared`). Open the
+`https://….trycloudflare.com` address it prints on a phone or another
+laptop. The address is new each run. The page reaches the speech servers
+on this Mac through that same address (the proxy in `vite.config.ts`,
+settings in `.env.demo`), so the Mac must stay awake. Anyone with the
+address can use the speech servers while it runs: stop it with Ctrl+C
+after the demo.
+
 ## Filling in the form by voice
 
 The mic button is also a slider. Drag it (or press the arrow keys, or
@@ -74,8 +89,6 @@ The models to choose from are listed in
   one from **Model** in the Model settings panel. It's saved in that browser.
 - **Change the default:** set `VITE_SPEECH_MODEL` in `.env.local` to the
   model's id (see [`.env.example`](.env.example)) and restart `npm run dev`.
-  For the GitHub Pages site, set it as a repository variable under
-  Settings → Secrets and variables → Actions → Variables.
 - **Add a model:** add a line to `MODELS` in `models.ts`.
 
 Two kinds of server are supported:
@@ -86,8 +99,8 @@ Two kinds of server are supported:
 | `openai` | the model name the server expects | Any server with `POST /v1/audio/transcriptions`: OpenAI, Groq, Speaches, LocalAI, vLLM. |
 
 API keys for cloud servers are entered in the `?debug` panel only. Don't put
-them in `.env.local` or repository variables, because those are built into
-the public site.
+them in `.env.local` or `.env.demo`, because those are built into the page
+that `npm run demo` serves.
 
 ## Speaking Malayalam (or another language)
 

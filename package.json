@@ -7,6 +7,7 @@
     "dev": "vite",
     "speech": "tsx scripts/speech.ts",
     "speech:setup": "sh scripts/speech-setup.sh",
+    "demo": "tsx scripts/demo.ts",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
