@@ -199,6 +199,42 @@
   }
 }
 
+/* "Did you mean Sreeja?" under a name field (src/correction/names.ts). */
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+}
+
+.suggestions .suggestion,
+.suggestions .suggestion-dismiss {
+  font: inherit;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--voice);
+  background: transparent;
+  color: var(--voice);
+  cursor: pointer;
+}
+
+.suggestions .suggestion {
+  font-weight: 600;
+}
+
+.suggestions .suggestion:hover,
+.suggestions .suggestion:focus-visible {
+  background: var(--voice);
+  color: #fff;
+}
+
+.suggestions .suggestion-dismiss {
+  border-color: transparent;
+  padding: 0.1rem 0.35rem;
+  opacity: 0.7;
+}
+
 .field [aria-invalid='true'] {
   border-color: #c0392b;
 }

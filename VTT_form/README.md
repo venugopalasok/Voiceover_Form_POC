@@ -113,7 +113,20 @@ Whisper wrote:
    the form: "venu gopaal at gmail dot com" with Venu Gopal filled in gives
    venugopal@gmail.com. An email spelled out letter by letter is kept as
    spelled.
-5. **A local LLM** (`llm.ts`, Ollama): asked only when the rules couldn't
+5. **Names** (`names.ts`): first and last names are checked against lists
+   of common Indian names in `src/correction/names/`.
+   - An English word that sounds like a listed name is fixed, and so are
+     two words that join into one: "Venue" → Venu, "Our June" → Arjun.
+     The "last heard" line shows what was heard.
+   - Any other near miss is kept as heard, with **Did you mean …?**
+     buttons under the field, because Indian names have several correct
+     spellings ("Shreja" → Sreeja?).
+   - Unknown names, names of three letters or fewer, and names spelled
+     letter by letter are left alone.
+   - To add a name, add it to `firstNames.ts` or `surnames.ts`. Put other
+     spellings of the same name with it, joined by ` / `, e.g.
+     `Sreeja / Shreeja`.
+6. **A local LLM** (`llm.ts`, Ollama): asked only when the rules couldn't
    tell which field a phrase is for, a value failed its check, a value came
    from transliterated Malayalam, or Malayalam filled nothing. Its answer is
    used only if every part of each value appears in what was heard

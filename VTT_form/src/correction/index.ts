@@ -5,6 +5,7 @@ import { isFiller, normalizeForField, type FieldName } from '../voiceParser'
 import { alnum, isGrounded } from './grounding'
 import { askLlm, warmUpLlm, type LlmAnswer } from './llm'
 import { hasMalayalam, readMalayalam } from './malayalam'
+import { checkName, loadNameData } from './names'
 import { normalizeTranscript } from './normalize'
 import { addNameWordsToEmail, checkValue, matchEmailToNames } from './validate'
 
@@ -30,6 +31,8 @@ export type CorrectionResult = RouteResult & {
   uncertain: Partial<Record<FieldName, string>>
   /** The LLM's answer and how long it took, if it was asked. */
   llm: { ms: number; answer: LlmAnswer | null; error?: string } | null
+  /** Listed names that may be meant instead (whole values), per name field. */
+  suggestions: Partial<Record<FieldName, string[]>>
 }
 
 const TRANSLITERATED = 'transliterated Malayalam'
@@ -50,8 +53,6 @@ function isEmailEcho(field: FieldName, value: string, answer: LlmAnswer, heard: 
   return !!name && local.includes(name) && alnum(heard).split(name).length - 1 <= 1
 }
 
-const summary = (values: PersonDetails, changed: FieldName[]) =>
-  changed.map((f) => `${labelOf(f)}: ${values[f]}`).join(' · ')
 
 /** True if the LLM step is on for these settings. */
 export const usesLlm = (s: CorrectionSettings) => s.correction === 'rules+llm' && !!s.llmUrl.trim()
@@ -71,7 +72,7 @@ export async function correctPhrase(
 ): Promise<CorrectionResult> {
   if (settings.correction === 'off') {
     const r = routeTranscript(heard, current, activeField)
-    return { ...r, text: heard, source: 'rules', uncertain: {}, llm: null }
+    return { ...r, text: heard, source: 'rules', uncertain: {}, llm: null, suggestions: {} }
   }
 
   const malayalam = readMalayalam(heard)
@@ -94,7 +95,36 @@ export async function correctPhrase(
       uncertain[field] ??= TRANSLITERATED
     }
   }
-  let message = changed.length ? summary(values, changed) : r.message
+
+  // Names are checked against lists of common Indian names (names.ts):
+  // sure mishearings are fixed, near misses get suggestions. A name spelled
+  // letter by letter is taken as spelled.
+  const heardAs: Partial<Record<FieldName, string>> = {}
+  const suggestions: CorrectionResult['suggestions'] = {}
+  const checkNames = async (fields: FieldName[]) => {
+    const names = fields.filter((f) => isNameField(f) && values[f])
+    if (!names.length || SPELLED.test(text)) return
+    const data = await loadNameData()
+    for (const f of names) {
+      const c = checkName(values[f], f, data)
+      values[f] = c.value
+      if (c.fixed) heardAs[f] = c.fixed
+      if (c.suggestions.length) suggestions[f] = c.suggestions
+      else delete suggestions[f]
+      // A transliterated name that's on the list needs no second opinion.
+      if (c.known && uncertain[f] === TRANSLITERATED) delete uncertain[f]
+    }
+  }
+  await checkNames(changed)
+
+  // "Venu Gopal, next": keep the move in the message.
+  const moved = r.message?.match(/ → Now on .+$/)?.[0] ?? ''
+  const summary = () =>
+    changed
+      .map((f) => `${labelOf(f)}: ${values[f]}${heardAs[f] ? ` (heard "${heardAs[f]}")` : ''}`)
+      .join(' · ') + moved
+
+  let message = changed.length ? summary() : r.message
   let unrouted = r.unrouted
   let field = r.field
 
@@ -147,6 +177,7 @@ export async function correctPhrase(
         changed.splice(changed.indexOf(f), 1)
         delete uncertain[f]
       }
+      await checkNames(used)
       if (used.length) {
         source = 'llm'
         unrouted = false
@@ -154,7 +185,7 @@ export async function correctPhrase(
         const named = r.changed.some((f) => !r.dictated.includes(f))
         if (!named) field = used[used.length - 1]
       }
-      if (changed.length) message = summary(values, changed)
+      if (changed.length) message = summary()
       else if (r.changed.length) message = null
     } catch (err) {
       // The rules' answer stands if the LLM is down or slow.
@@ -190,5 +221,8 @@ export async function correctPhrase(
     source,
     uncertain,
     llm,
+    suggestions: Object.fromEntries(
+      Object.entries(suggestions).filter(([f]) => changed.includes(f as FieldName)),
+    ),
   }
 }

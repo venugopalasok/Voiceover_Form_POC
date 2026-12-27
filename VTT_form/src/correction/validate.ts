@@ -1,4 +1,5 @@
 import type { FieldName } from '../voiceParser'
+import { editDistance } from './distance'
 
 /*
  * Checks on a field's value after parsing. A value that fails isn't thrown
@@ -19,18 +20,6 @@ const KNOWN_DOMAINS = [
 ]
 
 const EMAIL_RE = /^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/
-
-function editDistance(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
-  for (let i = 1; i <= a.length; i++) {
-    const cur = [i]
-    for (let j = 1; j <= b.length; j++) {
-      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
-    }
-    prev = cur
-  }
-  return prev[b.length]
-}
 
 /** "venu@gmial.com" → "venu@gmail.com". Leaves other domains alone. */
 export function fixEmailDomain(email: string): string {

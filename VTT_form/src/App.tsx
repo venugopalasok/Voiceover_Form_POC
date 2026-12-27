@@ -43,6 +43,14 @@ function App() {
   // Each voice change, newest last, so "undo" can put the field back.
   const history = useRef<{ before: Partial<PersonDetails>; field: FieldName }[]>([])
   const inputs = useRef(new Map<FieldName, HTMLInputElement | HTMLTextAreaElement>())
+  // Listed names that may be meant instead of what was heard (src/correction/names.ts).
+  const [suggestions, setSuggestions] = useState<Partial<Record<FieldName, string[]>>>({})
+  const dropSuggestions = (fields: FieldName[]) =>
+    setSuggestions((prev) => {
+      const next = { ...prev }
+      for (const f of fields) delete next[f]
+      return next
+    })
   const [lastHeard, setLastHeard] = useState<string | null>(null)
   // Mirror of `values` that updates synchronously, so several phrases
   // recognised in one go each see the fields the previous one filled.
@@ -59,6 +67,7 @@ function App() {
     valuesRef.current = { ...valuesRef.current, [name]: value }
     setValues(valuesRef.current)
     setErrors((prev) => ({ ...prev, [name]: undefined }))
+    dropSuggestions([name])
   }
 
   // Phrases are corrected one at a time, in the order they were spoken, so
@@ -92,7 +101,9 @@ function App() {
     valuesRef.current = { ...valuesRef.current, ...last.before }
     setValues(valuesRef.current)
     setVoiceField(last.field)
-    for (const f of Object.keys(last.before) as FieldName[]) flash(f)
+    const restored = Object.keys(last.before) as FieldName[]
+    restored.forEach(flash)
+    dropSuggestions(restored)
     setLastHeard(`Undid the last change to ${labelOf(last.field)}`)
   }
 
@@ -126,6 +137,15 @@ function App() {
           valuesRef.current = next
           setValues(next)
           r.changed.forEach(flash)
+          // New suggestions for the fields this phrase changed; old ones go.
+          setSuggestions((prev) => {
+            const merged = { ...prev }
+            for (const f of r.changed) {
+              if (r.suggestions[f]?.length) merged[f] = r.suggestions[f]
+              else delete merged[f]
+            }
+            return merged
+          })
         }
         if (r.field) setVoiceField(r.field)
         setErrors((prev) => {
@@ -192,7 +212,16 @@ function App() {
     }
   }
 
+  /** "Did you mean …?": use a suggested name. "undo" puts the old one back. */
+  const acceptSuggestion = (name: FieldName, value: string) => {
+    history.current.push({ before: { [name]: valuesRef.current[name] }, field: name })
+    setField(name, value)
+    flash(name)
+    setLastHeard(`${labelOf(name)}: ${value}`)
+  }
+
   const handleReset = () => {
+    setSuggestions({})
     history.current = []
     setVoiceField(FIELDS[0].name)
     valuesRef.current = EMPTY
@@ -314,6 +343,33 @@ function App() {
                   <textarea rows={3} ref={ref} {...common} />
                 ) : (
                   <input type={field.type} ref={ref} {...common} />
+                )}
+                {suggestions[field.name] && (
+                  <div className="suggestions" role="group" aria-label={`Other spellings for ${field.label}`}>
+                    <span>Did you mean</span>
+                    {suggestions[field.name]!.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        className="suggestion"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => acceptSuggestion(field.name, s)}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                    <span>?</span>
+                    <button
+                      type="button"
+                      className="suggestion-dismiss"
+                      aria-label="Keep it as it is"
+                      title="Keep it as it is"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => dropSuggestions([field.name])}
+                    >
+                      ×
+                    </button>
+                  </div>
                 )}
                 {error && (
                   <span id={`${id}-error`} className="error">
