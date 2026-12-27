@@ -131,6 +131,9 @@ describe('grounding', () => {
     assert.ok(!isGrounded('firstName', 'Rahul', ['my name Venu is']))
     assert.ok(isGrounded('dateOfBirth', '1985-05-03', ['3rd May 1985']))
     assert.ok(!isGrounded('dateOfBirth', '1985-05-04', ['3rd May 1985']))
+    // No day was said; the "1" in 1990 isn't one.
+    assert.ok(!isGrounded('dateOfBirth', '1990-03-01', ['born in March 1990']))
+    assert.ok(isGrounded('dateOfBirth', '1990-03-12', ['12/03/1990']))
   })
 })
 
@@ -409,5 +412,11 @@ describe('Manglish particles after a value', () => {
     assert.equal((await first('Anu')).firstName, 'Anu')
     assert.equal((await first('Venu Anu')).firstName, 'Venu Anu')
     assert.equal((await first('enn aan')).firstName, '')
+  })
+  it('keeps English words and names that look like particles', async () => {
+    assert.equal((await first('my last name is Ena', null)).lastName, 'Ena')
+    assert.equal((await first('Ena')).firstName, 'Ena')
+    assert.equal((await first('12 Ena Street', 'address')).address, '12 Ena Street')
+    assert.equal((await first('Ashok en aan')).firstName, 'Ashok')
   })
 })

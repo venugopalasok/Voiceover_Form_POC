@@ -138,6 +138,9 @@ const MANGLISH_MARKER = /\b(?:ente|ende|njan|njaan)\b/i
 const QUOTE = new Set(
   'en enn ennu enu enna ena ennan ennaan ennanu ennaanu enanu ennano ennaa ennum'.split(' '),
 )
+// Also English words or names ("Ena Street", the letter "en"): only
+// dropped when a word from AFTER_QUOTE follows ("Ashok en aan").
+const AMBIGUOUS = new Set('en ena enna enu'.split(' '))
 // Words that can follow it: "is", "(they) call", "(they) say".
 const AFTER_QUOTE = new Set(
   'aan aanu anu aa ann aane aanallo is vilikkum vilikunnu vilikkunnu parayum parayunnu'.split(' '),
@@ -156,7 +159,7 @@ export function stripParticles(text: string): string {
   const words = parts.filter(isWord).map((w) => w.toLowerCase())
   // Nothing but particles ("enn aan"): nothing was said. "Anu" alone is a name.
   const particle = (w: string) => QUOTE.has(w) || AFTER_QUOTE.has(w)
-  if (words.length && words.every(particle) && words.some((w) => w !== 'anu')) return ''
+  if (words.length && words.every(particle) && words.some((w) => w !== 'anu' && !AMBIGUOUS.has(w))) return ''
 
   const out: string[] = []
   let afterWord = false
@@ -174,7 +177,8 @@ export function stripParticles(text: string): string {
     // Last word of the phrase, or of a clause ("Ashok aanu, …").
     const rest = parts.slice(i + 1)
     const ends = !rest.some(isWord) || /[,.!?;:]/.test(rest.find((p) => !/^\s+$/.test(p)) ?? '')
-    if (afterWord && QUOTE.has(w)) {
+    const next = rest.find(isWord)?.toLowerCase()
+    if (afterWord && QUOTE.has(w) && (!AMBIGUOUS.has(w) || AFTER_QUOTE.has(next ?? ''))) {
       quoted = true
       return
     }

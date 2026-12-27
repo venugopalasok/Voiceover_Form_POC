@@ -45,10 +45,12 @@ export function isGrounded(field: FieldName, value: string, heard: string[]): bo
     if (!m) return false
     const [, year, month, day] = m
     const has = (part: string) => views.some((v) => v.includes(part))
+    // A day or month number said on its own, not a digit inside "1990".
+    const said = (n: number) => heard.some((h) => new RegExp(`(?<!\\d)0?${n}(?!\\d)`).test(h))
     // The year (or its last two digits), and the month by name or number.
     const yearSaid = has(year) || has(year.slice(2))
-    const monthSaid = has(MONTHS[+month - 1]) || has(String(+month))
-    return yearSaid && monthSaid && has(String(+day))
+    const monthSaid = has(MONTHS[+month - 1]) || said(+month)
+    return yearSaid && monthSaid && said(+day)
   }
   // Compare piece by piece: "venu.k@gmail.com" → venu, k, gmail, com.
   const parts = value
