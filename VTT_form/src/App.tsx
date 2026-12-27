@@ -278,24 +278,33 @@ function App() {
               start listening.
             </p>
           )}
-          {speech.interim ? (
-            <p className="hint">{speech.interim}</p>
-          ) : speech.loading ? (
-            <p className="hint">Loading speech model…</p>
-          ) : (
-            listening && (
-              <p className="hint">
-                Listening{speech.engineLabel && ` (${speech.engineLabel})`}… just
-                start talking. What you say goes into the highlighted field until you say
-                "next" or "back", or name a field ("my email is…"). Say "clear that" or
-                "undo" to fix a mistake, or spell a name: "Ashok, A-S-H-O-K".
-              </p>
-            )
-          )}
+          {/* The live status (what's being heard, what it filled) is for
+              ?debug; the glowing field already shows where speech goes. */}
+          {speech.debug &&
+            (speech.interim ? (
+              <p className="hint">{speech.interim}</p>
+            ) : speech.loading ? (
+              <p className="hint">Loading speech model…</p>
+            ) : (
+              listening && (
+                <p className="hint">
+                  Listening{speech.engineLabel && ` (${speech.engineLabel})`}… just
+                  start talking. What you say goes into the highlighted field until you say
+                  "next" or "back", or name a field ("my email is…"). Say "clear that" or
+                  "undo" to fix a mistake, or spell a name: "Ashok, A-S-H-O-K".
+                </p>
+              )
+            ))}
           {speech.supported && !listening && !speech.error && (
             <p className="hint">Voice input is paused. Click the mic to resume.</p>
           )}
-          {lastHeard && <p className="heard">{lastHeard}</p>}
+          {lastHeard &&
+            (speech.debug ? (
+              <p className="heard">{lastHeard}</p>
+            ) : (
+              // Still read out by screen readers, which can't see the glow.
+              <p className="visually-hidden">{lastHeard}</p>
+            ))}
         </div>
 
         <div className="grid">
