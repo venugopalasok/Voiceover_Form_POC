@@ -14,7 +14,11 @@ const ENGINES: Record<EngineId, SpeechEngine> = {
 export const isNoise = (text: string) =>
   !text ||
   /^[[(].*[\])]$/.test(text) || // [BLANK_AUDIO], (music), ...
-  /^(you|thank you\.?|thanks for watching!?|\.+|no speech( detected)?\.?)$/i.test(text)
+  /^(you|thank you\.?|\.+|no speech( detected)?\.?)$/i.test(text) ||
+  // Whisper learned these from video subtitles and "hears" them in silence.
+  /^(?:(?:thank you|thanks)(?: (?:so|very) much)? for (?:watching|listening)|please subscribe|(?:like and |don't forget to )?subscribe(?: to (?:my|the|our) channel)?|see you (?:next time|in the next video)|subtitles? by .*|transcribed by .*|amara\.org.*)[.!]*$/i.test(
+    text.trim(),
+  )
 
 /** Short name for the status line, e.g. "whisper.cpp: large-v3-turbo". */
 export function describeModel(s: SpeechSettings): string {
